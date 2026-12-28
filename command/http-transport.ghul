@@ -1,0 +1,43 @@
+use default
+use Concurrency.Future
+use Ghul.Result
+
+/// Sends requests to a service's `/v1/messages` over HTTP.
+///
+/// - address: the service's address, without `/v1/messages`
+/// - key: the key to send, or null if the service doesn't need one
+class HTTP_TRANSPORT(address: string, key: string?): Agent.Transport is
+    // How long the service can take over the instructions before it starts to reply. A local model needs minutes for long ones.
+    SILENCE_MS: int static => 900_000
+
+    _address
+    _key
+
+    send(request: string) -> Future[Result[Agent.TransportReply, IO.Error]] is
+        let message = Net.Http.Request("{_address.trim_end('/')}/v1/messages")
+
+        message.method = "POST"
+        message.timeout_ms = SILENCE_MS
+        message.connect_timeout_ms = 10_000
+        // The key and your files go to this address only.
+        message.follow_redirects = false
+        message.set_body(request, "application/json")
+        message.headers.set("anthropic-version", "2023-06-01")
+
+        if _key? then
+            message.headers.set("x-api-key", _key)
+        fi
+
+        return await Net.Http.open(message) &|> HTTP_REPLY()
+    si
+si
+
+class HTTP_REPLY(response: Net.Http.IncomingResponse): Agent.TransportReply is
+    _response
+
+    status: int => _response.status
+
+    read() -> Future[Result[ubyte[]?, IO.Error]] => _response.read()
+
+    dispose() => _response.dispose()
+si

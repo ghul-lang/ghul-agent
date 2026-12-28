@@ -1,0 +1,56 @@
+namespace Agent is
+    use default
+
+    /// What one side said.
+    union Turn is
+        /// The user, or the tools.
+        USER(parts: LIST[UserPart]);
+
+        /// The model.
+        MODEL(reply: WHOLE_REPLY);
+    si
+
+    /// A part of what a model is told.
+    union UserPart is
+        /// Something that the user said.
+        TEXT(text: string);
+
+        /// What a tool returned. `id` is that of the call.
+        RESULT(id: string, result: TOOL_RESULT);
+    si
+
+    /// Everything that was said, which only grows. A service can keep what it read before, and can refuse a request whose earlier
+    /// part isn't as it was.
+    class CONVERSATION is
+        _turns: LIST[Turn]
+
+        /// What was said, in order.
+        turns: Turn[] => _turns
+
+        init() is
+            _turns = LIST[Turn]()
+        si
+
+        /// Adds something that the user said.
+        add_text(text: string) => _add_from_user([UserPart.TEXT(text)])
+
+        /// Adds the model's reply.
+        add_reply(reply: WHOLE_REPLY) => _turns.add(Turn.MODEL(reply))
+
+        /// Adds what the tools returned. All the results for one reply have to come together.
+        add_results(results: UserPart[]) => _add_from_user(results)
+
+        // If a request failed, the last turn is still the user's. The two sides have to take turns, so this adds to it.
+        _add_from_user(parts: UserPart[]) is
+            if _turns.count > 0 then
+                if let last: Turn.USER = _turns[_turns.count - 1] then
+                    last.parts.add_range(parts)
+
+                    return
+                fi
+            fi
+
+            _turns.add(Turn.USER(parts |> LIST()))
+        si
+    si
+si

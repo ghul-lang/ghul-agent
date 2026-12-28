@@ -1,0 +1,253 @@
+use default
+use Concurrency.Future
+use Ghul.Result
+use Json.Value
+
+// Plays back what a service sends, cut into pieces of a size.
+class PRETEND_TRANSPORT(replies: (status: int, text: string)[], size: int): Agent.Transport is
+    _replies
+    _size
+
+    requests: LIST[Value]
+
+    // Called before each piece is read.
+    on_read: () -> void public
+
+    init(..) is
+        requests = LIST[Value]()
+        on_read = () is si
+    si
+
+    send(request: string) -> Future[Result[Agent.TransportReply, IO.Error]] is
+        requests.add(Json.parse(request))
+
+        if requests.count > _replies.count then
+            return Future.from_result[Result[Agent.TransportReply, IO.Error]](Result.ERROR(IO.Error.CLOSED))
+        fi
+
+        let reply = _replies[requests.count - 1]
+        let bytes = Text.Encoding.utf8.get_bytes(reply.text)
+
+        return Future.from_result[Result[Agent.TransportReply, IO.Error]](Result.OK(PRETEND_BYTES(reply.status, bytes, _size, on_read)))
+    si
+si
+
+class PRETEND_BYTES(status: int public, bytes: ARRAY[ubyte], size: int, on_read: () -> void): Agent.TransportReply is
+    _bytes
+    _size
+    _on_read
+    _at: int
+    _is_disposed: bool
+
+    read() -> Future[Result[ubyte[]?, IO.Error]] is
+        _on_read()
+
+        if _is_disposed then
+            return Future.from_result[Result[ubyte[]?, IO.Error]](Result.ERROR(IO.Error.CLOSED))
+        fi
+
+        if _at >= _bytes.count then
+            return Future.from_result[Result[ubyte[]?, IO.Error]](Result.OK(null))
+        fi
+
+        let piece = _bytes |> skip(_at) |> take(_size) |> ARRAY()
+
+        _at = _at + _size
+
+        return Future.from_result[Result[ubyte[]?, IO.Error]](Result.OK(piece))
+    si
+
+    dispose() is
+        _is_disposed = true
+    si
+si
+
+// Writes the events of a reply as a service does.
+class REPLY is
+    _text: Text.StringBuilder
+    _count: int
+
+    init() is
+        _text = Text.StringBuilder()
+        _event("message_start", "\"message\":{{\"role\":\"assistant\",\"content\":[],\"usage\":{{\"input_tokens\":5,\"cache_read_input_tokens\":100,\"output_tokens\":0}}}}")
+    si
+
+    _event(kind: string, fields: string) =>
+        _text.append("event: {kind}\ndata: {{\"type\":\"{kind}\",{fields}}}\n\n")
+
+    // Adds a block whose deltas are JSON objects.
+    block(start: string, deltas: string[]) -> REPLY is
+        _event("content_block_start", "\"index\":{_count},\"content_block\":{start}")
+
+        for d in deltas do
+            _event("content_block_delta", "\"index\":{_count},\"delta\":{d}")
+        od
+
+        _event("content_block_stop", "\"index\":{_count}")
+        _count = _count + 1
+
+        return self
+    si
+
+    say(text: string) -> REPLY =>
+        block("{{\"type\":\"text\",\"text\":\"\"}}", [delta("text_delta", "text", text)])
+
+    call(id: string, name: string, arguments: string) -> REPLY is
+        let middle = arguments.length / 2
+
+        return block(
+            "{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"{name}\"}}",
+            [
+                delta("input_json_delta", "partial_json", arguments.substring(0, middle)),
+                delta("input_json_delta", "partial_json", arguments.substring(middle))
+            ])
+    si
+
+    delta(kind: string, name: string, text: string) -> string static =>
+        "{{\"type\":\"{kind}\",\"{name}\":{Json.write(Json.of(text))}}}"
+
+    // Everything so far, without an end.
+    cut: string => _text.to_string()
+
+    end(reason: string) -> string is
+        _event("message_delta", "\"delta\":{{\"stop_reason\":\"{reason}\"}},\"usage\":{{\"output_tokens\":7}}")
+        _event("message_stop", "\"done\":true")
+
+        return cut
+    si
+si
+
+// Records what the user would see.
+class RECORD: Agent.Display is
+    text: Text.StringBuilder
+    thinking: Text.StringBuilder
+    calls: LIST[string]
+    changes: LIST[Agent.CHANGE]
+
+    init() is
+        text = Text.StringBuilder()
+        thinking = Text.StringBuilder()
+        calls = LIST[string]()
+        changes = LIST[Agent.CHANGE]()
+    si
+
+    write(text: string) => self.text.append(text)
+    think(text: string) => thinking.append(text)
+    call(tool: string, summary: string) => calls.add("{tool} {summary}")
+    finish(result: Agent.TOOL_RESULT) is si
+    show(change: Agent.CHANGE) => changes.add(change)
+si
+
+// A folder for one test, with a project in it and something outside the project.
+class PLAYGROUND: Ghul.Disposable is
+    _place: string
+
+    root: string
+    project: string => "{root}/project"
+
+    init() is
+        _place = IO.Path.get_temp_file_name()
+        root = "{_place}.agent"
+        put("project/src/one.ghul", "first\nsecond\nthird\n")
+        put("project/readme.md", "about\n")
+        put("project/.env", "KEY=secret\n")
+        put("project/src/.hidden", "secret\n")
+        put("other/secret.txt", "secret\n")
+        put("project-2/near.txt", "secret\n")
+        put("notes/note.txt", "a note\n")
+    si
+
+    put(path: string, text: string) is
+        let full = "{root}/{path}"
+
+        IO.Directory.create_directory(IO.Path.get_directory_name(full)!)
+        IO.File.write_all_text(full, text)
+    si
+
+    get(path: string) -> string => IO.File.read_all_text("{root}/{path}")
+
+    link(target: string, path: string) is
+        assert _symlink(target, "{root}/{path}") == 0
+    si
+
+    files: LINUX_FILES => LINUX_FILES(project, ["{root}/notes"], ["{project}/src"])
+
+    dispose() is
+        IO.Directory.delete(root, true)
+        IO.File.delete(_place)
+    si
+si
+
+@extern("libc", "symlink")
+_symlink(target: string, path: string) -> int
+
+@extern("libc", "link")
+_hard_link(target: string, path: string) -> int
+
+@extern("libc", "mkfifo")
+_make_pipe(path: string, mode: uint) -> int
+
+text_bytes(text: string) -> ubyte[] => Text.Encoding.utf8.get_bytes(text)
+
+// A model without a format: it gives the library's own types. It plays back replies, or fails if there isn't another one.
+class PRETEND_MODEL(replies: Agent.WHOLE_REPLY[]): Agent.Model is
+    _replies
+
+    // The number of turns in each request.
+    requests: LIST[int]
+
+    // The turns of the last request.
+    turns: Agent.Turn[]
+
+    // Called before each event.
+    on_next: () -> void public
+
+    init(..) is
+        requests = LIST[int]()
+        turns = []
+        on_next = () is si
+    si
+
+    send(request: Agent.REQUEST) -> Future[Agent.Reply] is
+        turns = request.turns
+        requests.add(turns.count)
+
+        if requests.count > _replies.count then
+            throw Agent.AgentException("there isn't another reply")
+        fi
+
+        return PRETEND_REPLY(_replies[requests.count - 1], on_next)
+    si
+si
+
+class PRETEND_REPLY(reply: Agent.WHOLE_REPLY, on_next: () -> void): Agent.Reply is
+    _reply
+    _on_next
+    _next: int
+    _is_disposed: bool
+
+    next() -> Future[Agent.ReplyEvent] is
+        _on_next()
+
+        if _is_disposed then
+            throw Agent.AgentException("it was closed")
+        fi
+
+        _next = _next + 1
+
+        if _next > _reply.parts.count then
+            return Agent.ReplyEvent.END(_reply)
+        fi
+
+        return
+            case _reply.parts[_next - 1]
+            when t: Agent.ReplyPart.TEXT then Agent.ReplyEvent.TEXT(t.text)
+            when t: Agent.ReplyPart.THINKING then Agent.ReplyEvent.THINKING(t.text)
+            when c: Agent.ReplyPart.CALL then Agent.ReplyEvent.TEXT("")
+            esac
+    si
+
+    dispose() is
+        _is_disposed = true
+    si
+si

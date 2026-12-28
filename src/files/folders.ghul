@@ -1,0 +1,113 @@
+namespace Agent is
+    use default
+
+    /// A file or a folder that a tool can use.
+    ///
+    /// - root: the folder from the list that it's in
+    /// - names: the way there from the root, which is empty for the root itself
+    class PLACE(root: string public, names: string[] public);
+
+    /// The folders that the agent can use. This only looks at paths, so the files that use it have to deal with links.
+    ///
+    /// - project: the project's folder, which can be read
+    /// - readable: other folders that can be read
+    /// - writable: the folders that can be written, which can also be read
+    ///
+    /// All of them are absolute paths without links.
+    class FOLDERS(project: string public, readable: string[] public, writable: string[] public) is
+        /// The absolute path for a path from the model.
+        ///
+        /// Throws a `ToolException` if the path is empty or has `..` in it.
+        absolute(path: string) -> string is
+            if path.trim() =~ "" then
+                throw ToolException("the path is empty")
+            fi
+
+            if path |> any(c => c < ' ') then
+                throw ToolException("the path has a control character in it")
+            fi
+
+            if path.split('/') |> any(n => n =~ "..") then
+                throw ToolException("{path}: a path can't have .. in it")
+            fi
+
+            let names = _names(path)
+
+            return if path.starts_with("/") then "/{names |> join("/")}" else _join(project, names) fi
+        si
+
+        /// Where a file or folder that can be read is.
+        ///
+        /// - path: an absolute path without links
+        ///
+        /// Throws a `ToolException` if it can't be read.
+        to_read(path: string) -> PLACE is
+            let place = _find([project] ++ readable ++ writable, path)
+
+            if !place? then
+                throw ToolException("{path} is outside the folders that you can read: {_shown([project] ++ readable ++ writable)}")
+            fi
+
+            _check(place, path)
+
+            return place
+        si
+
+        /// Where a file that can be written is.
+        ///
+        /// - path: an absolute path without links
+        ///
+        /// Throws a `ToolException` if it can't be written.
+        to_write(path: string) -> PLACE is
+            let place = _find(writable, path)
+
+            if !place? then
+                throw ToolException(
+                    if writable.count > 0 then
+                        "{path} is outside the folders that you can write in: {_shown(writable)}"
+                    else
+                        "you can't write in any folder"
+                    fi)
+            fi
+
+            _check(place, path)
+
+            if place.names.count == 0 then
+                throw ToolException("{path} is a folder")
+            fi
+
+            return place
+        si
+
+        // The root that is nearest to the path.
+        _find(roots: string{}, path: string) -> PLACE? is
+            let names = _names(path)
+            let nearest: string? mut = null
+            let depth mut = -1
+
+            for root in roots do
+                let own = _names(root)
+
+                if own.count > depth /\ own.count <= names.count /\ 0..own.count |> all(i => own[i] =~ names[i]) then
+                    nearest = root
+                    depth = own.count
+                fi
+            od
+
+            return if nearest? then PLACE(nearest, names |> skip(depth) |> LIST()) else null fi
+        si
+
+        // Hidden files can have keys in them, or settings that other programs follow.
+        _check(place: PLACE, path: string) is
+            if place.names |> any(n => n.starts_with(".")) then
+                throw ToolException("{path} is hidden, so you can't use it")
+            fi
+        si
+
+        _names(path: string) -> LIST[string] => path.split('/') |> filter(n => n !~ "" /\ n !~ ".") |> LIST()
+
+        _join(folder: string, names: string[]) -> string => "/{(_names(folder) ++ names) |> join("/")}"
+
+        _shown(roots: string{}) -> string => roots |> SET() |> join(", ")
+    si
+si

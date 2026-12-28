@@ -1,0 +1,73 @@
+use default
+use Agent.ReplyPart
+use Agent.StopReason
+
+// These use a model that doesn't have a format, so they only depend on the library's own types.
+
+said(text: string, reason: StopReason) -> Agent.WHOLE_REPLY =>
+    Agent.WHOLE_REPLY([ReplyPart.TEXT(text)], reason, Agent.USAGE(10L, 0L, 2L), null)
+
+called(id: string, tool: string, arguments: string) -> Agent.WHOLE_REPLY =>
+    Agent.WHOLE_REPLY(
+        [ReplyPart.THINKING("hm"), ReplyPart.CALL(Agent.TOOL_CALL(id, tool, Json.parse(arguments), true))],
+        StopReason.CALLS, Agent.USAGE(10L, 0L, 2L), null)
+
+agent_for(place: PLAYGROUND, model: PRETEND_MODEL, record: RECORD) -> Agent.AGENT =>
+    Agent.AGENT(model, Agent.FILE_TOOLS.all(Agent.SOURCE_FILES(place.files, record)), "be brief", record)
+
+@test()
+a_turn_edits_a_file() is
+    let place = use PLAYGROUND()
+    let record = RECORD()
+    let edit = "{{\"path\":\"src/one.ghul\",\"old_text\":\"second\",\"new_text\":\"2nd\"}}"
+    let model = PRETEND_MODEL([called("a", "read_file", "{{\"path\":\"src/one.ghul\"}}"), called("b", "edit_file", edit), said("ok", StopReason.FINISHED)])
+    let agent = agent_for(place, model, record)
+
+    assert reason_of(agent.ask("change it").result) =~ "finished"
+    assert place.get("project/src/one.ghul") =~ "first\n2nd\nthird\n"
+    assert record.calls |> list() =~ ["read_file src/one.ghul", "edit_file src/one.ghul"]
+    assert record.changes.count == 1 /\ record.text.to_string() =~ "ok" /\ record.thinking.to_string() =~ "hmhm"
+    assert model.requests |> list() =~ [1, 3, 5]
+    assert agent.requests == 3 /\ agent.output_tokens == 6L
+si
+
+@test()
+a_turn_does_not_go_on_forever() is
+    let place = use PLAYGROUND()
+    let model = PRETEND_MODEL([called("t{i}", "list_files", "{{}}") for i in 1::40])
+
+    assert reason_of(agent_for(place, model, RECORD()).ask("go").result).contains("25 requests")
+    assert model.requests.count == 25
+
+    let failing = PRETEND_MODEL([called("t{i}", "nothing", "{{}}") for i in 1::40])
+
+    assert reason_of(agent_for(place, failing, RECORD()).ask("go").result).contains("repeated a call")
+    assert failing.requests.count == 3
+si
+
+@test()
+a_paused_reply_goes_on() is
+    let place = use PLAYGROUND()
+    let model = PRETEND_MODEL([said("a", StopReason.PAUSED), said("b", StopReason.FINISHED), said("c", StopReason.TOO_LONG)])
+    let agent = agent_for(place, model, RECORD())
+
+    assert reason_of(agent.ask("go").result) =~ "finished"
+    assert model.requests.count == 2
+    assert reason_of(agent.ask("go").result).contains("too long")
+si
+
+@test()
+stopping_drops_the_reply() is
+    let place = use PLAYGROUND()
+    let create = "{{\"path\":\"src/x\",\"text\":\"\"}}"
+    let model = PRETEND_MODEL([called("t", "create_file", create), said("ok", StopReason.FINISHED)])
+    let agent = agent_for(place, model, RECORD())
+
+    model.on_next = () => agent.stop()
+    assert reason_of(agent.ask("go").result) =~ "stopped"
+    assert !IO.File.exists("{place.project}/src/x")
+
+    model.on_next = () is si
+    assert reason_of(agent.ask("again").result) =~ "finished"
+    assert model.requests |> list() =~ [1, 1]
+si

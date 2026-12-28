@@ -1,0 +1,50 @@
+use default
+use Net
+
+// Plays back a model's service: `service <folder> <reply>...`. It writes its address on the first line, and gives one reply to each
+// request, in order. Each request's body goes to a file in the folder. A reply is a file with an HTTP response, and if the name ends
+// in `.open`, the service leaves the connection open after it, and writes `closed` when the program closes it.
+
+read_request(connection: Tcp.Connection) -> Concurrency.Future[string] is
+    let head = Text.StringBuilder()
+    let length mut = 0
+
+    while let line = await connection.receive_line()! /\ line !~ "" do
+        head.append_line(line)
+
+        if line.to_lower().starts_with("content-length:") then
+            length = parse[int](line.substring(15).trim())!
+        fi
+    od
+
+    let body = await connection.receive_bytes(length)!
+
+    return "{head}\n{Text.Encoding.utf8.get_string(body!)}"
+si
+
+entry(args: string[]) -> Concurrency.Future is
+    let listener = await Tcp.listen(Endpoint(Address.LOOPBACK, 0))!
+
+    write_line("http://{listener.endpoint}")
+    IO.Std.out.flush()
+
+    for i in 1..args.count do
+        let connection = use await listener.accept()!
+
+        IO.File.write_all_text("{args[0]}/request-{i}", await read_request(connection))
+
+        // In small pieces, as a model does.
+        let bytes = IO.File.read_all_bytes(args[i])
+        let at mut = 0
+
+        while at < bytes.count do
+            await connection.send(bytes |> skip(at) |> take(97) |> ARRAY())!
+            at = at + 97
+        od
+
+        if args[i].ends_with(".open") then
+            let _ = await connection.receive()
+            write_line("closed")
+        fi
+    od
+si

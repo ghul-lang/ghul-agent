@@ -1,0 +1,326 @@
+namespace Agent is
+    use default
+    use Concurrency.Future
+
+    /// The tools for files: `list_files`, `read_file`, `search`, `edit_file` and `create_file`.
+    class FILE_TOOLS is
+        /// All of them.
+        ///
+        /// - sources: the files that they use
+        all(sources: SOURCE_FILES) -> Tool[] static =>
+            [LIST_FILES(sources), READ_FILE(sources), SEARCH(sources), EDIT_FILE(sources), CREATE_FILE(sources)]
+
+        init() is si
+    si
+
+    class _LINES is
+        // The lines of a text, without the empty one after the last line end.
+        of(text: string) -> LIST[string] static is
+            let result = text.replace("\r\n", "\n").split('\n') |> LIST()
+
+            if result.count > 0 /\ result[result.count - 1] =~ "" then
+                result.remove_at(result.count - 1)
+            fi
+
+            return result
+        si
+
+        numbered(lines: LIST[string], first: int, count: int) -> string static =>
+            max(first, 1)::min(first + count - 1, lines.count) |> map(i => "{i}\t{lines[i - 1]}") |> join("\n")
+
+        join(folder: string, name: string) -> string static =>
+            if folder =~ "." \/ folder =~ "" then name else "{folder.trim_end('/')}/{name}" fi
+    si
+
+    class LIST_FILES(sources: SOURCE_FILES): Tool is
+        MOST_NAMES: int static => 200
+
+        _sources
+
+        name: string => "list_files"
+        description: string => "Lists what is in one folder of the project. The name of a folder ends with a slash."
+        parameters: PARAMETER[] => [PARAMETER.optional_text("path", "The folder. If you leave it out, it's the project's folder.")]
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            let path = arguments.optional_text("path") ?? "."
+            let entries = _sources.list(if path =~ "" then "." else path fi)
+            let names = entries |> take(MOST_NAMES) |> map(e => if e.is_folder then "{e.name}/" else e.name fi) |> join("\n")
+
+            return Future.from_result(
+                if entries.count == 0 then
+                    "the folder is empty"
+                elif entries.count > MOST_NAMES then
+                    "{names}\n(cut: these are the first {MOST_NAMES} of {entries.count} names)"
+                else
+                    names
+                fi)
+        si
+    si
+
+    class READ_FILE(sources: SOURCE_FILES): Tool is
+        MOST_LINES: int static => 400
+        MOST_CHARACTERS: int static => 32_000
+
+        _sources
+
+        name: string => "read_file"
+        description: string =>
+            "Reads lines of a file. Each comes with its number and a tab, which aren't part of the file. "
+            "Read a file before you edit it."
+        parameters: PARAMETER[] => [
+            PARAMETER.text("path", "The file."),
+            PARAMETER.optional_number("first", "The number of the first line. If you leave it out, it's 1."),
+            PARAMETER.optional_number("count", "The number of lines. The most is {MOST_LINES}.")
+        ]
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            let path = arguments.text("path")
+            let lines = _LINES.of(_sources.read(path))
+            let first = max(arguments.number("first") ?? 1, 1)
+
+            if lines.count == 0 then
+                return Future.from_result("the file is empty")
+            fi
+
+            if first > lines.count then
+                throw ToolException("{path} has only {lines.count} lines")
+            fi
+
+            let wanted = clamp(arguments.number("count") ?? MOST_LINES, 1, MOST_LINES)
+            let count mut = 0
+            let length mut = 0
+
+            while count < wanted /\ first + count <= lines.count do
+                length = length + lines[first + count - 1].length + 8
+
+                if length > MOST_CHARACTERS then
+                    break
+                fi
+
+                count = count + 1
+            od
+
+            if count == 0 then
+                throw ToolException("line {first} of {path} is too long to read")
+            fi
+
+            let text = _LINES.numbered(lines, first, count)
+            let last = first + count - 1
+
+            return Future.from_result(
+                if last < lines.count then
+                    "{text}\n(cut: the file has {lines.count} lines. To go on, read from line {last + 1})"
+                else
+                    text
+                fi)
+        si
+    si
+
+    class SEARCH(sources: SOURCE_FILES): Tool is
+        MOST_MATCHES: int static => 50
+        MOST_FILES: int static => 2_000
+        MOST_CHARACTERS: int static => 200
+
+        // Folders that programs write their results in.
+        _OUTPUT: string[] static => ["out", "bin", "obj", "node_modules"]
+
+        _sources
+
+        name: string => "search"
+        description: string =>
+            "Finds the lines that have a text in them, in all the files in a folder and in the folders below it. "
+            "The text is plain, not a pattern, and upper and lower case are different."
+        parameters: PARAMETER[] => [
+            PARAMETER.text("text", "What to find. It's part of one line."),
+            PARAMETER.optional_text("path", "The folder. If you leave it out, it's the project's folder.")
+        ]
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            let text = arguments.text("text")
+
+            if text =~ "" \/ text.contains('\n') then
+                throw ToolException("the text has to be part of one line")
+            fi
+
+            let given = arguments.optional_text("path") ?? "."
+            let folders = LIST[string]([if given =~ "" then "." else given fi])
+            let found = LIST[string]()
+            let next mut = 0
+            let files mut = 0
+
+            // A folder that isn't there is a mistake, but one that can't be read further down is left out.
+            _sources.list(folders[0])
+
+            while next < folders.count do
+                let folder = folders[next]
+
+                next = next + 1
+
+                for entry in _entries(folder) do
+                    let path = _LINES.join(folder, entry.name)
+
+                    if entry.is_folder then
+                        if !(_OUTPUT |> any(n => n =~ entry.name)) then
+                            folders.add(path)
+                        fi
+                    else
+                        files = files + 1
+
+                        if files > MOST_FILES then
+                            return Future.from_result(_result(found, "only the first {MOST_FILES} files were searched. Search a smaller folder"))
+                        fi
+
+                        if !_search(path, text, found) then
+                            return Future.from_result(_result(found, "there are more than {MOST_MATCHES}. Search a smaller folder"))
+                        fi
+                    fi
+                od
+            od
+
+            return Future.from_result(_result(found, null))
+        si
+
+        _entries(folder: string) -> ENTRY[] is
+            try
+                return _sources.list(folder)
+            catch e: ToolException
+                return []
+            yrt
+        si
+
+        // Returns false once there are too many.
+        _search(path: string, text: string, found: LIST[string]) -> bool is
+            let lines: LIST[string] mut
+
+            try
+                lines = _LINES.of(_sources.read(path))
+            catch e: ToolException
+                return true
+            yrt
+
+            for i in 0..lines.count do
+                if lines[i].contains(text) then
+                    if found.count == MOST_MATCHES then
+                        return false
+                    fi
+
+                    let line = lines[i].trim()
+
+                    found.add("{path}:{i + 1}: {if line.length > MOST_CHARACTERS then "{line.substring(0, MOST_CHARACTERS)}…" else line fi}")
+                fi
+            od
+
+            return true
+        si
+
+        _result(found: LIST[string], note: string?) -> string is
+            let text = if found.count == 0 then "nothing has that text" else found |> join("\n") fi
+
+            return if note? then "{text}\n(cut: {note})" else text fi
+        si
+    si
+
+    class EDIT_FILE(sources: SOURCE_FILES): Tool is
+        _sources
+
+        name: string => "edit_file"
+        description: string =>
+            "Replaces some text in a file. The old text has to be exactly as it is in the file, with its spaces and line ends but "
+            "without line numbers, and has to be in the file only once. If it isn't, add the lines around it. "
+            "Change as little as you can."
+        parameters: PARAMETER[] => [
+            PARAMETER.text("path", "The file."),
+            PARAMETER.text("old_text", "The text to replace."),
+            PARAMETER.text("new_text", "What to put there. If it's empty, the old text is deleted.")
+        ]
+
+        // The change itself is shown too.
+        summarize(arguments: ARGUMENTS) -> string => arguments.summary(parameters |> take(1) |> list())
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            let path = arguments.text("path")
+            let content = _sources.read(path)
+            let is_crlf = content.contains("\r\n")
+            let adapt = (text: string) =>
+                (let plain = text.replace("\r\n", "\n"); if is_crlf then plain.replace("\n", "\r\n") else plain fi)
+            let old = adapt(arguments.text("old_text"))
+            let new_text = adapt(arguments.text("new_text"))
+
+            if old =~ "" then
+                throw ToolException("old_text is empty. To make a new file, use create_file")
+            fi
+
+            if old =~ new_text then
+                throw ToolException("old_text and new_text are the same")
+            fi
+
+            let at = content.index_of(old)
+
+            if at < 0 then
+                throw ToolException(_near(path, content, old))
+            fi
+
+            let second = content.index_of(old, at + 1)
+
+            if second >= 0 then
+                throw ToolException(
+                    "{path} has old_text more than once, at lines {_line_at(content, at)} and {_line_at(content, second)}. "
+                    "Add the lines around it")
+            fi
+
+            let result = "{content.substring(0, at)}{new_text}{content.substring(at + old.length)}"
+
+            _sources.write(path, result)
+
+            // The lines around it show the model whether the result is what it meant.
+            let first = _line_at(content, at)
+            let count = new_text.split('\n').count
+
+            return Future.from_result("done. The file now has:\n{_LINES.numbered(_LINES.of(result), first - 2, count + 4)}")
+        si
+
+        _line_at(content: string, index: int) -> int => (content.substring(0, index) |> count(c => c == '\n')) + 1
+
+        // Why the old text wasn't found. If only the spaces at the ends of lines are different, this gives the lines as they are.
+        _near(path: string, content: string, old: string) -> string is
+            let lines = _LINES.of(content)
+            let wanted = _LINES.of(old) |> map(l => l.trim()) |> LIST()
+
+            for i in 0::lines.count - wanted.count do
+                if 0..wanted.count |> all(j => lines[i + j].trim() =~ wanted[j]) then
+                    let exact = i..i + wanted.count |> map(j => lines[j]) |> join("\n")
+
+                    return "old_text isn't in {path} with those spaces. Lines {i + 1} to {i + wanted.count} are:\n{exact}"
+                fi
+            od
+
+            return "old_text isn't in {path}. Read the file again, and copy the text without the line numbers"
+        si
+    si
+
+    class CREATE_FILE(sources: SOURCE_FILES): Tool is
+        MOST_CHARACTERS: int static => 64_000
+
+        _sources
+
+        name: string => "create_file"
+        description: string => "Makes a new file, and the folders that it needs. It can't replace a file: to change one, use edit_file."
+        parameters: PARAMETER[] => [PARAMETER.text("path", "The file."), PARAMETER.text("text", "Everything that goes in it.")]
+
+        // The change itself is shown too.
+        summarize(arguments: ARGUMENTS) -> string => arguments.summary(parameters |> take(1) |> list())
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            let path = arguments.text("path")
+            let text = arguments.text("text")
+
+            if text.length > MOST_CHARACTERS then
+                throw ToolException("the text is too long: the most is {MOST_CHARACTERS} characters")
+            fi
+
+            _sources.create(path, text)
+
+            return Future.from_result("done")
+        si
+    si
+si

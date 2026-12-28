@@ -1,0 +1,141 @@
+namespace Agent is
+    use default
+
+    // One change that can be undone. `before` is null if the file was created.
+    class _STEP(path: string public, before: ubyte[]? public, after: ubyte[] public);
+
+    /// The project's files as text. It records every change, so that the changes of a turn can be undone.
+    ///
+    /// - files: the files
+    /// - display: shows each change
+    class SOURCE_FILES(files: Files, display: Display) is
+        /// The largest file that can be read, in bytes.
+        MOST_BYTES: int static => 1_000_000
+
+        _files
+        _display
+
+        // The changes of each turn that made any.
+        _turns: LIST[LIST[_STEP]]
+        _steps: LIST[_STEP]
+
+        init(..) is
+            _turns = LIST[LIST[_STEP]]()
+            _steps = LIST[_STEP]()
+        si
+
+        /// Starts a new turn, so that `undo` leaves the changes from before.
+        begin_turn() is
+            if _steps.count > 0 then
+                _turns.add(_steps)
+                _steps = LIST[_STEP]()
+            fi
+        si
+
+        /// Everything in a folder that can be read.
+        list(path: string) -> ENTRY[] => _files.list(path)
+
+        /// The text of a file.
+        ///
+        /// Throws a `ToolException` if the file can't be read, is too long, or isn't UTF-8 text.
+        read(path: string) -> string is
+            let bytes = _files.read(path)
+
+            if bytes.count > MOST_BYTES then
+                throw ToolException("{path} is too long: it has {bytes.count} bytes")
+            fi
+
+            // Decoding puts another character in place of a mistake, so then the bytes aren't the same.
+            let result = Text.Encoding.utf8.get_string(bytes |> ARRAY())
+
+            if result.contains('\u0000') \/ !_equals(_encode(result, bytes), bytes) then
+                throw ToolException("{path} isn't text")
+            fi
+
+            return result
+        si
+
+        /// Replaces the text of a file.
+        write(path: string, text: string) is
+            let before = _files.read(path)
+            let after = _encode(text, before)
+
+            _files.write(path, after)
+            _steps.add(_STEP(path, before, after))
+            _display.show(CHANGE(path, _decode(before), text))
+        si
+
+        /// Makes a file.
+        create(path: string, text: string) is
+            let after = _encode(text, [])
+
+            _files.create(path, after)
+            _steps.add(_STEP(path, null, after))
+            _display.show(CHANGE(path, null, text))
+        si
+
+        /// Puts back the files that the last turn changed. A file that was changed again since then is left as it is, and so is
+        /// everything that the turn did to it.
+        ///
+        /// Returns a line for each file, or an empty list if there isn't anything to undo.
+        undo() -> string[] is
+            begin_turn()
+
+            let result = LIST[string]()
+
+            if _turns.count == 0 then
+                return result
+            fi
+
+            let steps = _turns[_turns.count - 1]
+            let kept = SET[string]()
+            let done = SET[string]()
+
+            _turns.remove_at(_turns.count - 1)
+
+            for i in 0..steps.count do
+                let step = steps[steps.count - 1 - i]
+
+                if kept.contains(step.path) then
+                    continue
+                fi
+
+                try
+                    if !_equals(_files.read(step.path), step.after) then
+                        throw ToolException("it was changed since then")
+                    fi
+
+                    let now = _decode(step.after)
+
+                    if let before = step.before then
+                        _files.write(step.path, before)
+                        _display.show(CHANGE(step.path, now, _decode(before)))
+                    else
+                        _files.delete(step.path)
+                        _display.show(CHANGE(step.path, now, null))
+                    fi
+
+                    if done.add(step.path) then
+                        result.add("{step.path}: put back")
+                    fi
+                catch e: ToolException
+                    kept.add(step.path)
+                    result.add("{step.path}: not put back, because {e.message}")
+                yrt
+            od
+
+            return result
+        si
+
+        _decode(bytes: ubyte[]) -> string => Text.Encoding.utf8.get_string(bytes |> ARRAY())
+
+        // Decoding leaves out a byte order mark, so this puts it back if the file had one.
+        _encode(text: string, before: ubyte[]) -> ubyte[] is
+            let has_mark = before.count >= 3 /\ before[0] == 0xEF`ub /\ before[1] == 0xBB`ub /\ before[2] == 0xBF`ub
+
+            return Text.Encoding.utf8.get_bytes(if has_mark /\ !text.starts_with('\uFEFF') then "\uFEFF{text}" else text fi)
+        si
+
+        _equals(a: ubyte[], b: ubyte[]) -> bool => a.count == b.count /\ 0..a.count |> all(i => a[i] == b[i])
+    si
+si

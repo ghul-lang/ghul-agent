@@ -1,0 +1,234 @@
+namespace Agent is
+    use default
+    use Concurrency.Future
+
+    /// How a turn ended.
+    union Ending is
+        /// The model finished its reply.
+        FINISHED;
+
+        /// The user stopped it.
+        STOPPED;
+
+        /// It couldn't go on. `reason` is for the user.
+        FAILED(reason: string);
+    si
+
+    /// A coding agent. It sends what you ask to a model, does what the model calls for, and goes on until the model has finished.
+    ///
+    /// - model: where requests go
+    /// - tools: what the model can do
+    /// - instructions: what the model is told first
+    /// - display: shows what happens
+    class AGENT(model: Model, tools: Tool[], instructions: string, display: Display) is
+        // How often the same call can fail in one turn.
+        MOST_FAILURES: int static => 3
+
+        _model
+        _tools
+        _instructions
+        _display
+        _conversation: CONVERSATION
+
+        // The reply that is arriving, which `stop` closes.
+        _reply: Reply?
+        _is_stopped: bool
+
+        // How often each call has failed in this turn: the tool's name, and its arguments as JSON.
+        _failures: MAP[(tool: string, arguments: string), int]
+
+        /// The most tokens that a reply can have.
+        most_tokens: int public
+
+        /// The most requests in one turn.
+        most_requests: int public
+
+        /// The number of requests in the last turn.
+        requests: int
+
+        /// The number of tokens in the last request.
+        input_tokens: long
+
+        /// The number of tokens in the replies of the last turn.
+        output_tokens: long
+
+        /// Whether a turn is going on.
+        is_busy: bool
+
+        init(..) is
+            _conversation = CONVERSATION()
+            _failures = MAP[(tool: string, arguments: string), int]()
+            most_tokens = 16_000
+            most_requests = 25
+        si
+
+        /// Tells the model something with the next request, such as that you changed a file.
+        note(text: string) is
+            assert !is_busy
+
+            _conversation.add_text(text)
+        si
+
+        /// Does one turn. Await it before you start the next.
+        ///
+        /// - text: what the user asks for
+        ask(text: string) -> Future[Ending] is
+            assert !is_busy
+
+            is_busy = true
+            _is_stopped = false
+            _failures.clear()
+            requests = 0
+            output_tokens = 0L
+
+            try
+                _conversation.add_text(text)
+
+                return await _turn()
+            catch e: AgentException
+                return if _is_stopped then Ending.STOPPED else Ending.FAILED(e.message) fi
+            finally
+                is_busy = false
+            yrt
+        si
+
+        /// Stops the turn. The part of a reply that has arrived is dropped, and a tool that is running finishes first.
+        stop() is
+            if is_busy then
+                _is_stopped = true
+                _reply?.dispose()
+            fi
+        si
+
+        _turn() -> Future[Ending] is
+            while requests < most_requests do
+                requests = requests + 1
+
+                let reply = await _receive()
+
+                if !reply? then
+                    return Ending.STOPPED
+                fi
+
+                let calls = reply.calls
+
+                if reply.reason == StopReason.DECLINED then
+                    return Ending.FAILED("the model declined to go on")
+                elif reply.parts.count == 0 /\ reply.reason != StopReason.PAUSED then
+                    return Ending.FAILED("the model's reply was empty")
+                fi
+
+                _conversation.add_reply(reply)
+
+                if calls.count > 0 then
+                    // A reply that was cut off can have half a call, so nothing in it runs. Every call needs a result, though.
+                    _conversation.add_results(await _run(calls, reply.reason == StopReason.CALLS))
+
+                    if _is_stopped then
+                        return Ending.STOPPED
+                    elif _failures.values |> any(n => n >= MOST_FAILURES) then
+                        return Ending.FAILED("the model repeated a call that fails")
+                    fi
+                fi
+
+                if reply.reason == StopReason.TOO_LONG then
+                    return Ending.FAILED("the conversation is too long for the model, so start a new one")
+                elif calls.count == 0 then
+                    case reply.reason
+                    when StopReason.CUT_OFF then
+                        return Ending.FAILED("the reply was cut off, because it reached {most_tokens} tokens")
+                    when StopReason.PAUSED then
+                    else
+                        return Ending.FINISHED
+                    esac
+                fi
+            od
+
+            return Ending.FAILED("this turn has made {most_requests} requests, which is the most that it can")
+        si
+
+        // Returns null if the user stopped it.
+        _receive() -> Future[WHOLE_REPLY?] is
+            let reply = use await _model.send(REQUEST(_instructions, _tools, _conversation.turns, most_tokens))
+
+            _reply = reply
+
+            try
+                while !_is_stopped do
+                    let event = await reply.next()
+
+                    if _is_stopped then
+                        return null
+                    fi
+
+                    case event
+                    when t: ReplyEvent.TEXT then _display.write(t.text)
+                    when t: ReplyEvent.THINKING then _display.think(t.text)
+                    when e: ReplyEvent.END then
+                        input_tokens = e.reply.usage.input
+                        output_tokens = output_tokens + e.reply.usage.output
+
+                        return e.reply
+                    esac
+                od
+
+                return null
+            finally
+                _reply = null
+            yrt
+        si
+
+        _run(calls: TOOL_CALL[], is_whole: bool) -> Future[UserPart[]] is
+            let results = LIST[UserPart]()
+
+            for call in calls do
+                let result =
+                    if _is_stopped then
+                        TOOL_RESULT("the user stopped this before it ran", true)
+                    elif !is_whole then
+                        TOOL_RESULT("this didn't run, because your reply was cut off. Make a smaller change", true)
+                    elif !call.is_valid then
+                        TOOL_RESULT("the arguments aren't valid JSON", true)
+                    else
+                        await _call(call)
+                    fi
+
+                if result.is_error then
+                    let key = (tool = call.tool, arguments = Json.write(call.arguments))
+
+                    _failures[key] = (if _failures.contains_key(key) then _failures[key] else 0 fi) + 1
+                fi
+
+                results.add(UserPart.RESULT(call.id, result))
+            od
+
+            return results
+        si
+
+        _call(call: TOOL_CALL) -> Future[TOOL_RESULT] is
+            let arguments = ARGUMENTS(call.arguments)
+
+            _display.call(call.tool, (_tools |> find(t => t.name =~ call.tool))?.summarize(arguments) ?? "")
+
+            let result = await _result(call.tool, arguments)
+
+            _display.finish(result)
+
+            return result
+        si
+
+        _result(name: string, arguments: ARGUMENTS) -> Future[TOOL_RESULT] is
+            let tool = _tools |> find(t => t.name =~ name)
+
+            if !tool? then
+                return TOOL_RESULT("there isn't a tool called {name}. The tools are {_tools |> map(t => t.name) |> join(", ")}", true)
+            fi
+
+            try
+                return TOOL_RESULT(await tool.run(arguments), false)
+            catch e: ToolException
+                return TOOL_RESULT(e.message, true)
+            yrt
+        si
+    si
+si

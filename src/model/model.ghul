@@ -1,0 +1,111 @@
+namespace Agent is
+    use default
+    use Concurrency.Future
+    use Json.Value
+
+    /// A language model. Each format that services accept is an implementation of this, and nothing else knows the format.
+    trait Model open is
+        /// Asks for the next reply, and returns when it starts.
+        ///
+        /// Throws an `AgentException` if the model can't be reached, or refuses the request.
+        send(request: REQUEST) -> Future[Reply]
+    si
+
+    /// What a model needs to reply.
+    ///
+    /// - instructions: what it's told before the conversation
+    /// - tools: what it can do. They are the same for the whole conversation
+    /// - turns: what was said so far, which starts and ends with the user
+    /// - most_tokens: the most that the reply can have
+    class REQUEST(instructions: string public, tools: Tool[] public, turns: Turn[] public, most_tokens: int public);
+
+    /// A reply that is still arriving. Disposing it stops it.
+    trait Reply: Ghul.Disposable open is
+        /// What arrived next. The last one is an `END`.
+        ///
+        /// Throws an `AgentException` if the rest of the reply doesn't arrive.
+        next() -> Future[ReplyEvent]
+    si
+
+    /// Something that arrived from a model.
+    union ReplyEvent is
+        /// A piece of the text for the user.
+        TEXT(text: string);
+
+        /// A piece of what the model thinks before it replies.
+        THINKING(text: string);
+
+        /// The end, with the whole reply.
+        END(reply: WHOLE_REPLY);
+    si
+
+    /// Why a reply ended.
+    enum StopReason is
+        /// The model has said everything.
+        FINISHED,
+
+        /// The model waits for the results of its calls.
+        CALLS,
+
+        /// The reply reached the most tokens that it can have.
+        CUT_OFF,
+
+        /// The model paused, and goes on when it's asked again.
+        PAUSED,
+
+        /// The model won't do it.
+        DECLINED,
+
+        /// The conversation is as long as the model can handle.
+        TOO_LONG
+    si
+
+    /// A part of a reply.
+    union ReplyPart is
+        /// Text for the user.
+        TEXT(text: string);
+
+        /// What the model thought.
+        THINKING(text: string);
+
+        /// A call of a tool.
+        CALL(call: TOOL_CALL);
+    si
+
+    /// A call of a tool.
+    ///
+    /// - id: which call this is, for its result
+    /// - tool: the tool's name
+    /// - arguments: a JSON object
+    /// - is_valid: whether the model wrote its arguments correctly. If not, `arguments` is empty
+    class TOOL_CALL(id: string public, tool: string public, arguments: Value public, is_valid: bool public);
+
+    /// A reply that has arrived.
+    ///
+    /// - parts: what the model said, in order
+    /// - reason: why it ended
+    /// - usage: how many tokens it took
+    /// - original: the reply as the model's service sent it, for the implementation of `Model` that made this. It can need that to
+    ///   send the reply back unchanged. It's null if it doesn't
+    class WHOLE_REPLY(parts: ReplyPart[] public, reason: StopReason public, usage: USAGE public, original: object? public) is
+        /// The calls in it, in order.
+        calls: TOOL_CALL[] is
+            let result = LIST[TOOL_CALL]()
+
+            for part in parts do
+                if let c: ReplyPart.CALL = part then
+                    result.add(c.call)
+                fi
+            od
+
+            return result
+        si
+    si
+
+    /// How many tokens a request took.
+    ///
+    /// - input: the number in the request
+    /// - cached: how many of those the service had kept from an earlier request
+    /// - output: the number in the reply
+    class USAGE(input: long public, cached: long public, output: long public);
+si

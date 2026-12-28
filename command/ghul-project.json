@@ -1,0 +1,12 @@
+{
+    "name": "ghul-agent",
+    "kind": "program",
+    "targets": ["native"],
+    "sources": ["*.ghul"],
+    "native": { "link-mode": "dynamic" },
+    "dependencies": {
+        "ghul-runtime": { "version": ">=64.7.0" },
+        "ghul-agent": { "path": ".." },
+        "ghul-net": { "git": "https://github.com/ghul-lang/ghul-net", "version": ">=0.5.0" }
+    }
+}

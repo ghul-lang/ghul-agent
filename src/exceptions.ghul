@@ -1,0 +1,11 @@
+namespace Agent is
+    /// A turn can't go on. The message is for the user.
+    class AgentException: Ghul.Exception is
+        init(message: string) is super.init(message); si
+    si
+
+    /// A tool can't do what the model asked. The message is for the model, and the turn goes on.
+    class ToolException: Ghul.Exception is
+        init(message: string) is super.init(message); si
+    si
+si

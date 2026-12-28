@@ -1,0 +1,194 @@
+use default
+use Agent.Ending
+
+USAGE: string =>
+    "usage: ghul-agent [options] [request]\n\n"
+    "Without a request, it asks you for one, again and again.\n\n"
+    "  --project <folder>  the project (the current folder)\n"
+    "  --write <folder>    a folder that the agent can change files in. You can repeat this\n"
+    "  --read <folder>     another folder that it can read. You can repeat this\n"
+    "  --guide <file>      text for the model to read first. You can repeat this\n"
+    "  --address <url>     the model's service (http://localhost:8181)\n"
+    "  --model <name>      the model's name (default)\n"
+    "  --thinking          show what the model thinks\n"
+    "  --thinking-tokens <n>  the most tokens that it can think with before each reply\n\n"
+    "If the service needs a key, set GHUL_AGENT_KEY to it."
+
+/// What the command line says.
+class OPTIONS is
+    project: string
+    writable: LIST[string]
+    readable: LIST[string]
+    guides: LIST[string]
+    address: string
+    model: string
+    shows_thinking: bool
+    thinking_tokens: int?
+    request: string?
+
+    /// Throws an `AgentException` if an option is wrong.
+    init(args: string[]) is
+        project = "."
+        writable = LIST[string]()
+        readable = LIST[string]()
+        guides = LIST[string]()
+        address = "http://localhost:8181"
+        model = "default"
+
+        let i mut = 0
+
+        while i < args.count do
+            let name = args[i]
+
+            i = i + 1
+
+            if !name.starts_with("--") then
+                if request? then
+                    throw Agent.AgentException("there are two requests, so put yours in quotes")
+                fi
+
+                request = name
+            elif name =~ "--thinking" then
+                shows_thinking = true
+            else
+                if i == args.count then
+                    throw Agent.AgentException("{name} needs a value")
+                fi
+
+                _set(name, args[i])
+                i = i + 1
+            fi
+        od
+    si
+
+    _set(name: string, value: string) is
+        case name
+        when "--project" then project = value
+        when "--write" then writable.add(value)
+        when "--read" then readable.add(value)
+        when "--guide" then guides.add(value)
+        when "--address" then address = value
+        when "--model" then model = value
+        when "--thinking-tokens" then
+            let number = parse[int](value)
+
+            if !number? \/ number < 1 then
+                throw Agent.AgentException("--thinking-tokens needs a number")
+            fi
+
+            thinking_tokens = number
+        else throw Agent.AgentException("there isn't an option {name}")
+        esac
+    si
+si
+
+/// Stops the turn whenever the user presses Ctrl-C.
+stop_on_interrupt(agent: Agent.AGENT) -> Concurrency.Future is
+    while let _: Ghul.Result.OK[Process.Signal, IO.Error] = await Process.next_signal(Process.Signal.INTERRUPT) do
+        agent.stop()
+    od
+si
+
+/// Does one turn, and returns whether the model finished.
+turn(agent: Agent.AGENT, sources: Agent.SOURCE_FILES, terminal: TERMINAL, request: string) -> Concurrency.Future[bool] is
+    let time = Time.Stopwatch.start_new()
+
+    sources.begin_turn()
+
+    let ending = await agent.ask(request)
+
+    terminal.end_line()
+
+    case ending
+    when f: Ending.FAILED then terminal.line(TERMINAL.RED, f.reason)
+    when Ending.STOPPED then terminal.line(TERMINAL.RED, "stopped")
+    when Ending.FINISHED then
+    esac
+
+    terminal.line(
+        TERMINAL.GRAY,
+        "{agent.requests} requests, {agent.input_tokens} tokens in the last one, {agent.output_tokens} written, "
+        "{time.elapsed_milliseconds / 1000L} s")
+
+    return isa Ending.FINISHED(ending)
+si
+
+undo(agent: Agent.AGENT, sources: Agent.SOURCE_FILES, terminal: TERMINAL) is
+    let result = sources.undo()
+
+    if result.count == 0 then
+        terminal.line(TERMINAL.GRAY, "there isn't anything to undo")
+    else
+        for r in result do
+            terminal.line(TERMINAL.GRAY, r)
+        od
+
+        agent.note("(The user undid your last changes. {result |> join("; ")}.)")
+    fi
+si
+
+entry(args: string[]) -> Concurrency.Future[int] is
+    if args.count == 1 /\ args[0] =~ "--help" then
+        write_line(USAGE)
+        return 0
+    fi
+
+    try
+        let options = OPTIONS(args)
+        let files = LINUX_FILES(options.project, options.readable, options.writable)
+        let has_color = !IO.Std.is_output_redirected /\ !(Ghul.environment()["NO_COLOR"]?)
+        let terminal = TERMINAL(has_color, options.shows_thinking)
+        let sources = Agent.SOURCE_FILES(files, terminal)
+        let guides = [IO.File.read_all_text(g) for g in options.guides]
+        let model = Agent.MESSAGES_MODEL(HTTP_TRANSPORT(options.address, Ghul.environment()["GHUL_AGENT_KEY"]), options.model)
+        let agent =
+            Agent.AGENT(
+                model,
+                Agent.FILE_TOOLS.all(sources),
+                instructions(files, guides),
+                terminal)
+
+        model.thinking_tokens = options.thinking_tokens
+        Concurrency.detach(stop_on_interrupt(agent))
+
+        if let request = options.request then
+            return if await turn(agent, sources, terminal, request) then 0 else 1 fi
+        fi
+
+        terminal.line(TERMINAL.GRAY, "The project is {files.project}, and requests go to {options.address}.")
+        terminal.line(
+            TERMINAL.GRAY,
+            if files.writable.count == 0 then
+                "The agent can't change files. To let it, use --write."
+            else
+                "The agent can change files in {files.writable |> join(", ")}."
+            fi)
+        terminal.line(TERMINAL.GRAY, "Ctrl-C stops a reply, /undo puts back the last changes, and /quit ends this.")
+
+        do
+            IO.Std.out.write("\n> ")
+            IO.Std.out.flush()
+
+            let line = IO.Std.read_line()
+
+            // If you pressed Ctrl-C here, that isn't meant for the next turn.
+            await Concurrency.sleep(1)
+
+            if !line? \/ line.trim() =~ "/quit" then
+                return 0
+            elif line.trim() =~ "/undo" then
+                undo(agent, sources, terminal)
+            elif line.trim() !~ "" then
+                await turn(agent, sources, terminal, line)
+            fi
+        od
+
+        return 0
+    catch e: Agent.AgentException
+        IO.Std.error.write_line("ghul-agent: {e.message}")
+        return 2
+    catch e: IO.IOException
+        IO.Std.error.write_line("ghul-agent: {e.message}")
+        return 2
+    yrt
+si

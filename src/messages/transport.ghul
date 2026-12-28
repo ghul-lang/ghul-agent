@@ -1,0 +1,21 @@
+namespace Agent is
+    use Concurrency.Future
+    use Ghul.Result
+
+    /// Carries requests to a model's service, without knowing what is in them.
+    trait Transport open is
+        /// Sends the body of a request, and returns when the reply starts.
+        ///
+        /// - body: the request, as JSON
+        send(body: string) -> Future[Result[TransportReply, IO.Error]]
+    si
+
+    /// The bytes of a reply that is still arriving. Disposing it stops it.
+    trait TransportReply: Ghul.Disposable open is
+        /// The HTTP status, which is 200 if the service accepted the request.
+        status: int
+
+        /// The next bytes, split anywhere, or null at the end. A call that waits when the reply is disposed returns an error.
+        read() -> Future[Result[ubyte[]?, IO.Error]]
+    si
+si

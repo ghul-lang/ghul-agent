@@ -1,0 +1,241 @@
+namespace Agent is
+    use default
+    use Json.Value
+
+    /// Puts a reply together from the events of the Messages format. It keeps every block as it came, also those of a kind that it
+    /// doesn't know, because the service can require them back unchanged. Blocks can overlap: llama-server starts one before the
+    /// last one stops.
+    class MESSAGES_READER is
+        _blocks: MAP[int, Value]
+        _order: LIST[int]
+
+        // The arguments of each tool call, which arrive as pieces of JSON.
+        _arguments: MAP[int, Text.StringBuilder]
+
+        // The tool calls whose arguments weren't valid JSON.
+        _invalid: SET[int]
+
+        _stop_reason: string?
+        _input: long
+        _cached: long
+        _output: long
+
+        init() is
+            _blocks = MAP[int, Value]()
+            _order = LIST[int]()
+            _arguments = MAP[int, Text.StringBuilder]()
+            _invalid = SET[int]()
+        si
+
+        /// Takes the next event, and returns what the user can be shown of it, or null.
+        ///
+        /// - data: the event's data, which is JSON
+        ///
+        /// Throws an `AgentException` if the event says that the service failed, or isn't JSON.
+        accept(data: string) -> ReplyEvent? is
+            let event = _parse(data)
+
+            case text_of(event, "type") ?? ""
+            when "message_start" then
+                if let message = Json.get(event, "message"), usage = Json.get(message, "usage") then
+                    _count(usage)
+                fi
+            when "content_block_start" then
+                if let index = _index_of(event), block = Json.get(event, "content_block") then
+                    _start(index, block)
+                fi
+            when "content_block_delta" then
+                if let index = _index_of(event), delta = Json.get(event, "delta") then
+                    if _blocks.contains_key(index) then
+                        return _extend(index, _blocks[index], delta)
+                    fi
+                fi
+            when "content_block_stop" then
+                if let index = _index_of(event) then
+                    _finish(index)
+                fi
+            when "message_delta" then
+                if let delta = Json.get(event, "delta") then
+                    _stop_reason = text_of(delta, "stop_reason") ?? _stop_reason
+                fi
+
+                if let usage = Json.get(event, "usage") then
+                    _count(usage)
+                fi
+            when "message_stop" then
+                for index in _order do
+                    _finish(index)
+                od
+
+                return ReplyEvent.END(_whole())
+            when "error" then
+                throw AgentException("the model's service failed: {error_text(event) ?? "it didn't say why"}")
+            else
+                // A `ping`, or something newer than this.
+            esac
+
+            return null
+        si
+
+        /// What a text field of an object has, or null if it doesn't have that field.
+        ///
+        /// - object: a JSON object, or any other value
+        /// - name: the field
+        text_of(object: Value, name: string) -> string? static =>
+            if Json.as_object(object)? then
+                if let value = Json.get(object, name) then Json.as_string(value) else null fi
+            else
+                null
+            fi
+
+        /// The message in a service's report of an error, or null.
+        ///
+        /// - report: the JSON object that it sent
+        error_text(report: Value) -> string? static =>
+            if Json.as_object(report)? then
+                if let error = Json.get(report, "error") then text_of(error, "message") ?? Json.as_string(error) else null fi
+            else
+                null
+            fi
+
+        _whole() -> WHOLE_REPLY is
+            // Services refuse a request that has a block with empty text.
+            let order = _order |> filter(i => !_is_empty_text(_blocks[i])) |> LIST()
+
+            return
+                WHOLE_REPLY(
+                    [_part(i, _blocks[i]) for i in order] |> filter(p => p?) |> map(p => p!) |> list(),
+                    _reason,
+                    USAGE(_input, _cached, _output),
+                    MESSAGES_BLOCKS(order |> map(i => _blocks[i]) |> LIST()))
+        si
+
+        _reason: StopReason =>
+            case _stop_reason ?? ""
+            when "tool_use" then StopReason.CALLS
+            when "max_tokens" then StopReason.CUT_OFF
+            when "pause_turn" then StopReason.PAUSED
+            when "refusal" then StopReason.DECLINED
+            when "model_context_window_exceeded" then StopReason.TOO_LONG
+            else StopReason.FINISHED
+            esac
+
+        // Null for a kind that this doesn't know.
+        _part(index: int, block: Value) -> ReplyPart? =>
+            case text_of(block, "type") ?? ""
+            when "text" then ReplyPart.TEXT(text_of(block, "text") ?? "")
+            when "thinking" then ReplyPart.THINKING(text_of(block, "thinking") ?? "")
+            when "tool_use" then
+                ReplyPart.CALL(
+                    TOOL_CALL(
+                        text_of(block, "id") ?? "",
+                        text_of(block, "name") ?? "",
+                        Json.get(block, "input") ?? Json.object(),
+                        !_invalid.contains(index)))
+            else null
+            esac
+
+        _parse(data: string) -> Value is
+            try
+                return Json.parse(data)
+            catch e: Json.ParseException
+                throw AgentException("the model's reply isn't in the expected format")
+            yrt
+        si
+
+        _index_of(event: Value) -> int? =>
+            if let value = Json.get(event, "index"), index = Json.as_long(value) then int(index) else null fi
+
+        _is_empty_text(block: Value) -> bool => text_of(block, "type") =~ "text" /\ text_of(block, "text") =~ ""
+
+        _start(index: int, block: Value) is
+            if !_blocks.contains_key(index) then
+                _order.add(index)
+            fi
+
+            _blocks[index] = block
+
+            if text_of(block, "type") =~ "tool_use" then
+                _arguments[index] = Text.StringBuilder()
+            fi
+        si
+
+        _extend(index: int, block: Value, delta: Value) -> ReplyEvent? is
+            case text_of(delta, "type") ?? ""
+            when "text_delta" then
+                let text = text_of(delta, "text") ?? ""
+
+                _append(block, "text", text)
+
+                return ReplyEvent.TEXT(text)
+            when "thinking_delta" then
+                let text = text_of(delta, "thinking") ?? ""
+
+                _append(block, "thinking", text)
+
+                return ReplyEvent.THINKING(text)
+            when "signature_delta" then
+                Json.set(block, "signature", Json.of(text_of(delta, "signature") ?? ""))
+            when "input_json_delta" then
+                if _arguments.contains_key(index) then
+                    _arguments[index].append(text_of(delta, "partial_json") ?? "")
+                fi
+            else
+            esac
+
+            return null
+        si
+
+        _append(block: Value, name: string, text: string) =>
+            Json.set(block, name, Json.of("{text_of(block, name) ?? ""}{text}"))
+
+        // Can be called more than once.
+        _finish(index: int) is
+            if !_arguments.contains_key(index) then
+                return
+            fi
+
+            let block = _blocks[index]
+            let text = _arguments[index].to_string()
+
+            _arguments.remove(index)
+
+            if text.trim() !~ "" then
+                try
+                    let value = Json.parse(text)
+
+                    if Json.as_object(value)? then
+                        Json.set(block, "input", value)
+                        return
+                    fi
+                catch e: Json.ParseException
+                yrt
+
+                _invalid.add(index)
+            elif let input = Json.get(block, "input") then
+                if Json.as_object(input)? then
+                    return
+                fi
+            fi
+
+            Json.set(block, "input", Json.object())
+        si
+
+        _count(usage: Value) is
+            let number = (name: string) -> long? =>
+                if let value = Json.get(usage, name) then Json.as_long(value) else null fi
+
+            if let input = number("input_tokens") then
+                _cached = number("cache_read_input_tokens") ?? 0L
+                _input = input + _cached + (number("cache_creation_input_tokens") ?? 0L)
+            fi
+
+            _output = number("output_tokens") ?? _output
+        si
+    si
+
+    /// The blocks of a reply as they came.
+    ///
+    /// - blocks: each is a JSON object
+    class MESSAGES_BLOCKS(blocks: LIST[Value] public);
+si

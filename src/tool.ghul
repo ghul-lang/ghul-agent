@@ -1,0 +1,145 @@
+namespace Agent is
+    use default
+    use Json.Value
+
+    /// What the model gets back from a tool.
+    ///
+    /// - text: the result, or what went wrong
+    /// - is_error: whether the tool couldn't do what was asked
+    class TOOL_RESULT(text: string public, is_error: bool public);
+
+    /// Something that the model can do.
+    trait Tool open is
+        /// The name that the model calls it by.
+        name: string
+
+        /// What it does and when to use it, for the model.
+        description: string
+
+        /// Its arguments.
+        parameters: PARAMETER[]
+
+        /// A call in one line, for the user.
+        summarize(arguments: ARGUMENTS) -> string => arguments.summary(parameters)
+
+        /// Does what the model asked for.
+        ///
+        /// Throws a `ToolException` if it can't.
+        run(arguments: ARGUMENTS) -> Concurrency.Future[string]
+    si
+
+    /// An argument of a tool.
+    ///
+    /// - name: its name
+    /// - description: what it is, for the model
+    /// - is_number: whether it's a whole number. If not, it's text
+    /// - is_required: whether the model has to give it
+    class PARAMETER(name: string public, description: string public, is_number: bool public, is_required: bool public) is
+        /// Some text that the model has to give.
+        text(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, false, true)
+
+        /// Some text that the model can leave out.
+        optional_text(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, false, false)
+
+        /// A whole number that the model can leave out.
+        optional_number(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, true, false)
+
+        /// The JSON Schema for the arguments of a tool.
+        schema(parameters: PARAMETER[]) -> Value static is
+            let properties = Json.object()
+
+            for p in parameters do
+                let property = Json.object()
+
+                Json.set(property, "type", Json.of(if p.is_number then "integer" else "string" fi))
+                Json.set(property, "description", Json.of(p.description))
+                Json.set(properties, p.name, property)
+            od
+
+            let result = Json.object()
+
+            Json.set(result, "type", Json.of("object"))
+            Json.set(result, "properties", properties)
+            Json.set(result, "required", Json.array(parameters |> filter(p => p.is_required) |> map(p => Json.of(p.name))))
+
+            return result
+        si
+    si
+
+    /// The arguments of one call.
+    ///
+    /// - values: a JSON object
+    class ARGUMENTS(values: Value) is
+        // The longest that a summary shows of one argument.
+        SHOWN: int static => 60
+
+        _values
+
+        /// The arguments as one line, for the user, in the order of the parameters. Long ones are cut.
+        summary(parameters: PARAMETER[]) -> string =>
+            parameters |> map(p => Json.get(_values, p.name)) |> filter(v => v?) |> map(v => _shown(Json.as_string(v!) ?? Json.write(v!))) |> join(" ")
+
+        _shown(text: string) -> string is
+            let line = text.replace("\n", "↵")
+
+            return if line.length > SHOWN then "{line.substring(0, SHOWN)}…" else line fi
+        si
+
+        /// An argument that has to be there.
+        ///
+        /// Throws a `ToolException` if it isn't, or isn't text.
+        text(name: string) -> string is
+            let result = optional_text(name)
+
+            if !result? then
+                throw ToolException("the argument {name} is missing")
+            fi
+
+            return result
+        si
+
+        /// An argument, or null if it isn't there.
+        ///
+        /// Throws a `ToolException` if it isn't text.
+        optional_text(name: string) -> string? is
+            let value = Json.get(_values, name)
+
+            if !value? \/ Json.is_null(value) then
+                return null
+            fi
+
+            if let text = Json.as_string(value) then
+                return text
+            fi
+
+            throw ToolException("the argument {name} has to be text")
+        si
+
+        /// A whole number, or null if it isn't there. Models sometimes write one as text, so that's accepted too.
+        ///
+        /// Throws a `ToolException` if it isn't a whole number.
+        number(name: string) -> int? is
+            let value = Json.get(_values, name)
+
+            if !value? \/ Json.is_null(value) then
+                return null
+            fi
+
+            let result = Json.as_long(value) ?? _parse(Json.as_string(value) ?? "")
+
+            if !result? \/ result < -1_000_000_000L \/ result > 1_000_000_000L then
+                throw ToolException("the argument {name} has to be a whole number")
+            fi
+
+            return int(result)
+        si
+
+        _parse(text: string) -> long? is
+            try
+                return Json.as_long(Json.parse(text))
+            catch e: Json.ParseException
+                return null
+            yrt
+        si
+    si
+si
