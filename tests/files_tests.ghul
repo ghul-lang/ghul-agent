@@ -2,8 +2,18 @@ use default
 use Agent.ToolException
 use Testing
 
-refused(work: () -> void) -> string =>
-    (let e = caught[ToolException](work); assert e? else "it was allowed"; e.message)
+// Why a tool refused. An exception in a future comes in an AggregateException.
+refused(work: () -> void) -> string is
+    let e = caught[Ghul.Exception](work)
+
+    assert e? else "it was allowed"
+
+    let inner = if let several: Ghul.AggregateException = e then several.inner_exception! else e fi
+
+    assert isa ToolException(inner) else "it threw something else: {inner.message}"
+
+    return inner.message
+si
 
 @test()
 reads_what_is_in_the_project() is

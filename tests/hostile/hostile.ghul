@@ -1,0 +1,29 @@
+use default
+use Ghul.Result
+
+@extern("libc", "socket", errno = -1)
+_open_socket(family: int, kind: int, protocol: int) -> Result[int, int]
+
+// Does what a program with limits shouldn't be able to: `hostile socket <family>` or `hostile memory <megabytes>`. Its exit status is
+// 0 if it could.
+entry(args: string[]) -> int is
+    let number = parse[int](args[1])!
+
+    if args[0] =~ "socket" then
+        // 3 is a raw socket, which netlink (16) needs. 1 is a stream.
+        let result = _open_socket(number, if number == 16 then 3 else 1 fi, 0)
+
+        write_line("{result}")
+
+        return if result? then 0 else 1 fi
+    fi
+
+    let blocks = LIST[VECTOR[long]]()
+
+    for i in 0..number do
+        blocks.add(repeat(long(i)) |> VECTOR(131_072))
+    od
+
+    write_line("{blocks.count} megabytes")
+    return 0
+si

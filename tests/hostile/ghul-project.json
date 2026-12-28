@@ -1,0 +1,9 @@
+{
+    "name": "hostile",
+    "kind": "program",
+    "targets": ["native"],
+    "sources": ["hostile.ghul"],
+    "dependencies": {
+        "ghul-runtime": { "version": ">=64.7.0" }
+    }
+}

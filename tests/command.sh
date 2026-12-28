@@ -91,6 +91,37 @@ wait "$service_id"
 has service "closed"
 echo "ok - stops a reply"
 
+start break-program repair-program done
+cat > "$folder/project/ghul-project.json" <<'END'
+{ "name": "program", "kind": "program", "targets": ["native"], "sources": ["src/*.ghul"],
+  "dependencies": { "ghul-runtime": { "version": ">=64.7.0" } } }
+END
+cat > "$folder/project/src/main.ghul" <<'END'
+use default
+
+entry(args: string[]) is
+    write_line("{args.count} {IO.Std.in.read_line()}")
+
+    try
+        write_line(IO.File.read_all_text("../service"))
+    catch e: Ghul.UnauthorizedAccessException
+        write_line("refused")
+    yrt
+si
+END
+# The first build fetches what the project needs.
+(cd "$folder/project" && ghul build)
+run "Break it, and repair it"
+[ "$status" = 0 ] || fail "a program gave $status"
+has request-2 "The compiler reports 1 errors"
+has request-2 "the program didn't run"
+has request-3 "The compiler doesn't report any errors."
+has request-3 'The program wrote:\n2 typed\nrefused\n'
+[ -z "$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'ghul-agent-*' -newer "$folder/project/ghul-project.json")" ] ||
+    fail "it left its temporary folder"
+wait "$service_id"
+echo "ok - compiles and runs a program"
+
 status=0
 "$agent" --write "$HOME" "Hello" > "$folder/out" 2>&1 || status=$?
 [ "$status" = 2 ] || fail "the home folder gave $status"
