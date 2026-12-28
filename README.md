@@ -1,4 +1,136 @@
 # ghul-agent
 
-A simple coding agent, written in [ghūl](https://ghul.dev). You ask for a change to a project, and it uses a language
-model to read, edit and check the source files.
+A simple coding agent, written in [ghūl](https://ghul.dev). You ask for a change to a project, and a language model
+reads and edits the project's files until the change is made. It runs in a terminal on Linux.
+
+You can also use it as a library, to put an agent in your own program.
+
+## installing it
+
+You need the [`ghul`](https://ghul.dev/ghul-command) command, and `libcurl.so.4`, which most systems already have. To
+build the agent:
+
+```sh
+cd command
+ghul build
+```
+
+This writes `command/out/native/ghul-agent`, which you can copy to a directory in your `PATH`.
+
+## choosing a model
+
+The agent sends its requests to a service that accepts the format of Anthropic's
+[Messages API](https://platform.claude.com/docs/en/api/messages). It was tested with Gemma 4 12B, which
+[`llama-server`](https://github.com/ggml-org/llama.cpp) runs on your own computer:
+
+```sh
+llama-server --model gemma-4-12b.gguf --jinja --ctx-size 65536 --port 8181
+```
+
+The agent uses `http://localhost:8181` unless you give it another address. If the service needs a key, set the
+environment variable `GHUL_AGENT_KEY` to it.
+
+The service gets everything that the model reads, including the text of your files.
+
+## using it
+
+In your project's folder, name the folders that the agent can change:
+
+```sh
+ghul-agent --write src
+```
+
+Then type what you want. The agent shows each file that it reads and each change that it makes:
+
+```text
+> The clock prints 1:5 for 65 minutes. It should print 1:05.
+read_file src/clock.ghul
+edit_file src/clock.ghul
+changed src/clock.ghul
+    9 -     text: string => "{hours}:{_minutes % 60}"
+    9 +     text: string => "{hours}:{_minutes % 60:D2}"
+```
+
+The agent doesn't ask before it changes a file. To put back everything that your last request changed, type `/undo`.
+If you or another program changed one of those files since then, the agent leaves that file as it is.
+
+Press Ctrl-C to stop a reply, and type `/quit` to finish.
+
+To make one request without a conversation, put it at the end of the command:
+
+```sh
+ghul-agent --write src "Add a comment to each function in src/clock.ghul"
+```
+
+| option | effect |
+| --- | --- |
+| `--project <folder>` | the project's folder. If you leave it out, it's the current folder |
+| `--write <folder>` | let the agent change files in this folder. You can repeat it |
+| `--read <folder>` | let the agent read another folder. You can repeat it |
+| `--guide <file>` | give the model this text before the conversation. You can repeat it |
+| `--address <url>` | the address of the model's service |
+| `--model <name>` | the model's name, if the service has several |
+| `--thinking` | show what the model thinks before it replies |
+| `--thinking-tokens <n>` | limit how long the model thinks before each reply. Some services refuse this |
+
+A small model doesn't know ghūl. To teach it, give it the guides from
+[ghul-agent-guide](https://github.com/ghul-lang/ghul-agent-guide):
+
+```sh
+ghul-agent --write src --thinking-tokens 800 \
+    --guide ghul-agent-guide/guide/language.md --guide ghul-agent-guide/guide/examples.md
+```
+
+## what the agent can do
+
+The model can list folders, read files, search for text, edit a file and create a file. It can't delete a file, run a
+program or use the internet.
+
+It can read the project's folder, and the folders that you name with `--write` and `--read`. It can't read hidden files,
+such as `.env` or anything in `.git`.
+
+It can write only in the folders that you name with `--write`. If you don't name one, it can't change anything. The
+agent refuses a path that leaves those folders, whether through `..` or through a link. You can't use `--write` with your
+whole home folder.
+
+## using the library
+
+Name it in your `ghul-project.json`:
+
+```json
+"dependencies": {
+    "ghul-runtime": { "version": ">=64.7.0" },
+    "ghul-agent": {
+        "git": "https://github.com/ghul-lang/ghul-agent",
+        "version": ">=0.1.0"
+    }
+}
+```
+
+An `Agent.AGENT` needs a model, the tools that the model can call, instructions for the model, and a display:
+
+```ghul
+let sources = Agent.SOURCE_FILES(files, display)
+let model = Agent.MESSAGES_MODEL(transport, "default")
+let agent = Agent.AGENT(model, Agent.FILE_TOOLS.all(sources), "You are a coding agent.", display)
+
+let ending = await agent.ask("Add a comment to each function in src/clock.ghul")
+```
+
+The library doesn't open files or use the network itself. You implement these traits for the system that your program
+runs on:
+
+| trait | what it does |
+| --- | --- |
+| `Agent.Files` | reads and writes files, and decides which ones the agent can use |
+| `Agent.Transport` | sends a request to the model's service, and reads the reply as it arrives |
+| `Agent.Display` | shows the reply, the calls and the changes |
+
+The files in `command/` implement all three for Linux. To give the model another tool, implement `Agent.Tool`.
+
+`Agent.MESSAGES_MODEL` is the only part that uses the format of the Messages API. To use a service with another format,
+implement `Agent.Model`.
+
+## tests
+
+`tests/run.sh` builds the agent and runs its tests. They don't need a model.
