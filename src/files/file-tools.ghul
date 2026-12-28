@@ -235,7 +235,7 @@ namespace Agent is
             "Change as little as you can."
         parameters: PARAMETER[] => [
             PARAMETER.text("path", "The file."),
-            PARAMETER.text("old_text", "The text to replace."),
+            PARAMETER.text("old_text", "The text to replace. It can only be empty if the file is."),
             PARAMETER.text("new_text", "What to put there. If it's empty, the old text is deleted.")
         ]
 
@@ -251,7 +251,8 @@ namespace Agent is
             let old = adapt(arguments.text("old_text"))
             let new_text = adapt(arguments.text("new_text"))
 
-            if old =~ "" then
+            // Otherwise nothing could put text in an empty file.
+            if old =~ "" /\ content !~ "" then
                 throw ToolException("old_text is empty. To make a new file, use create_file")
             fi
 
@@ -265,7 +266,7 @@ namespace Agent is
                 throw ToolException(_near(path, content, old))
             fi
 
-            let second = content.index_of(old, at + 1)
+            let second = if old =~ "" then -1 else content.index_of(old, at + 1) fi
 
             if second >= 0 then
                 throw ToolException(

@@ -154,6 +154,17 @@ undo_leaves_what_someone_else_changed() is
 si
 
 @test()
+text_can_be_put_in_an_empty_file() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    assert refused(() => setup.edit("", "a")).contains("old_text is empty")
+    setup.edit("first\nsecond\nthird\n", "")
+    assert setup.edit("", "new") =~ "done. The file now has:\n1\tnew"
+    assert setup.sources.read("src/one.ghul") =~ "new"
+si
+
+@test()
 only_deletes_what_it_made() is
     let place = use PLAYGROUND()
     let setup = SETUP(place)
