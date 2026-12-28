@@ -30,6 +30,9 @@ llama-server --model gemma-4-12b.gguf --jinja --ctx-size 65536 --port 8181
 The agent uses `http://localhost:8181` unless you give it another address. If the service needs an API key, set the
 environment variable `GHUL_AGENT_KEY` to it.
 
+Gemma sometimes writes a tool call as text, which `llama-server` can't parse. The agent then drops that reply and asks
+again, up to three times for each of your requests.
+
 The service gets everything that the model reads, including the text of your files.
 
 ## using it
@@ -155,6 +158,8 @@ runs on:
 | `Agent.Runner` | compiles the project and runs its program. You need it only for the tool `run` |
 
 The files in `command/` implement all of them for Linux. To give the model another tool, implement `Agent.Tool`.
+
+If the model can be Gemma, use `Agent.GEMMA_MODEL(model)`. It wraps another model, and detects Gemma's malformed tool calls.
 
 `Agent.MESSAGES_MODEL` is the only part that uses the wire format of the Messages API. To use a different API,
 implement `Agent.Model`.

@@ -25,6 +25,9 @@ namespace Agent is
         // How often the same tool call can fail in one turn.
         MOST_FAILURES: int static => 3
 
+        // How often the agent asks again in one turn after a reply with a malformed tool call.
+        MOST_REPEATS: int static => 3
+
         _model
         _tools
         _instructions
@@ -102,6 +105,8 @@ namespace Agent is
         si
 
         _turn() -> Future[Ending] is
+            let repeats mut = 0
+
             while requests < most_requests do
                 requests = requests + 1
 
@@ -117,6 +122,17 @@ namespace Agent is
                     return Ending.FAILED("the model declined to go on")
                 elif reply.parts.count == 0 /\ reply.reason != StopReason.PAUSED then
                     return Ending.FAILED("the model's reply was empty")
+                fi
+
+                if reply.reason == StopReason.MALFORMED_CALL then
+                    if repeats == MOST_REPEATS then
+                        return Ending.FAILED("the model keeps writing its tool calls as text")
+                    fi
+
+                    // The model would copy its mistake if the reply were in the conversation.
+                    repeats = repeats + 1
+                    _display.write("\n")
+                    continue
                 fi
 
                 _conversation.add_reply(reply)

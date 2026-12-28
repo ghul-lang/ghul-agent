@@ -180,7 +180,7 @@ entry(args: string[]) -> Concurrency.Future[int] is
         let model = Agent.MESSAGES_MODEL(HTTP_TRANSPORT(options.address, Ghul.environment()["GHUL_AGENT_KEY"]), options.model)
         let agent =
             Agent.AGENT(
-                model,
+                Agent.GEMMA_MODEL(model),
                 tools(sources, if can_run then project else null fi, if let r = options.reference then IO.File.read_all_text(r) else null fi),
                 instructions(files, can_run, guides),
                 terminal)
