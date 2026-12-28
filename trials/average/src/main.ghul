@@ -1,0 +1,17 @@
+use default
+
+average(numbers: int[]) -> int is
+    let total mut = 0
+
+    for n in numbers do
+        total = total + n
+    od
+
+    return total / numbers.count
+si
+
+entry(args: string[]) is
+    let numbers = args |> map(a => parse[int](a)!) |> list()
+
+    write_line("{average(numbers)}")
+si

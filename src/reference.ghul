@@ -7,6 +7,8 @@ namespace Agent is
     /// - text: the text, in Markdown
     class READ_REFERENCE(text: string): Tool is
         MOST_CHARACTERS: int static => 8000
+        MOST_MATCHES: int static => 15
+        MOST_LINE: int static => 200
 
         // The parts of the text: each heading, and everything up to the next one.
         _parts: LIST[(heading: string, text: string)]
@@ -62,7 +64,7 @@ namespace Agent is
             elif found.count == 0 /\ others.count == 0 then
                 return "The reference doesn't have {topic}. The headings are:\n{_headings(_parts)}"
             elif found.count == 0 then
-                return "These parts have {topic} in them. Ask for one by its heading:\n{_headings(others)}"
+                return "These parts have {topic} in them. Ask for one by its heading:\n{_matches(others, wanted)}"
             fi
 
             let rest = found ++ others |> skip(1) |> LIST()
@@ -71,7 +73,7 @@ namespace Agent is
                 if rest.count == 0 then
                     _cut(found[0].text)
                 else
-                    "{_cut(found[0].text)}\n\nThese parts have it too:\n{_headings(rest)}"
+                    "{_cut(found[0].text)}\n\nThese parts have it too:\n{_matches(rest, wanted)}"
                 fi
         si
 
@@ -80,6 +82,14 @@ namespace Agent is
                 _parts.add((heading = heading, text = lines |> join("\n")))
             fi
         si
+
+        // The heading of each part, with the first line in it that has the topic.
+        _matches(parts: LIST[(heading: string, text: string)], wanted: string) -> string =>
+            parts
+                |> take(MOST_MATCHES)
+                |> map(p => (p.heading, p.text.split('\n') |> skip(1) |> find(l => l.to_lower().contains(wanted)) ?? ""))
+                |> map(((heading, line)) => "- {heading}: {if line.length > MOST_LINE then line.substring(0, MOST_LINE) else line fi}")
+                |> join("\n")
 
         _headings(parts: LIST[(heading: string, text: string)]) -> string =>
             parts |> map(p => p.heading) |> filter(h => h !~ "") |> take(60) |> join("\n")

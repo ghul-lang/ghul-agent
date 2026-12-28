@@ -1,0 +1,16 @@
+use default
+
+// Every line of standard input.
+read_lines() -> LIST[string] is
+    let result = LIST[string]()
+
+    while let line = IO.Std.in.read_line() do
+        result.add(line)
+    od
+
+    return result
+si
+
+for line in read_lines() do
+    write_line(line)
+od

@@ -49,6 +49,7 @@ edit_file src/clock.ghul
 changed src/clock.ghul
     9 -     text: string => "{hours}:{_minutes % 60}"
     9 +     text: string => "{hours}:{_minutes % 60:D2}"
+run
 ```
 
 The agent doesn't ask before it changes a file. To put back everything that your last request changed, type `/undo`.
@@ -68,23 +69,33 @@ ghul-agent --write src "Add a comment to each function in src/clock.ghul"
 | `--write <folder>` | let the agent change files in this folder. You can repeat it |
 | `--read <folder>` | let the agent read another folder. You can repeat it |
 | `--guide <file>` | give the model this text before the conversation. You can repeat it |
+| `--reference <file>` | let the model look things up in this text, such as ghūl's reference |
 | `--address <url>` | the address of the model's service |
 | `--model <name>` | the model's name, if the service has several |
 | `--thinking` | show what the model thinks before it replies |
 | `--thinking-tokens <n>` | limit how long the model thinks before each reply. Some services refuse this |
 
 A small model doesn't know ghūl. To teach it, give it the guides from
-[ghul-agent-guide](https://github.com/ghul-lang/ghul-agent-guide):
+[ghul-agent-guide](https://github.com/ghul-lang/ghul-agent-guide), and let it look things up in
+[ghūl's reference](https://github.com/ghul-lang/ghul/blob/main/GHUL.md):
 
 ```sh
-ghul-agent --write src --thinking-tokens 800 \
+ghul-agent --write src --thinking-tokens 800 --reference ghul/GHUL.md \
     --guide ghul-agent-guide/guide/language.md --guide ghul-agent-guide/guide/examples.md
 ```
 
 ## what the agent can do
 
-The model can list folders, read files, search for text, edit a file and create a file. It can't delete a file, run a
-program or use the internet.
+The model can:
+
+- list folders, read files and search for text
+- edit a file and create a file
+- compile the project, and run its program
+- find a declaration by name, and everything that uses it
+- look something up in a text that you name with `--reference`
+
+After each change to a source file, the model gets the compiler's errors, so it can correct them. It can't delete a file,
+run any other program or use the internet.
 
 It can read the project's folder, and the folders that you name with `--write` and `--read`. It can't read hidden files,
 such as `.env` or anything in `.git`.
@@ -92,6 +103,21 @@ such as `.env` or anything in `.git`.
 It can write only in the folders that you name with `--write`. If you don't name one, it can't change anything. The
 agent refuses a path that leaves those folders, whether through `..` or through a link. You can't use `--write` with your
 whole home folder.
+
+The model decides what your project's program does, so the agent limits the program when it runs it:
+
+- It can't use the network, or a socket of any other kind.
+- It can only read files in the project that aren't hidden, and the system's own programs and libraries.
+- It can only write files in a temporary folder, which is deleted when the agent finishes.
+- It can't see your environment variables, or send signals to other programs.
+- It can use 256 MB of memory, and is terminated after 10 seconds.
+
+The compiler has limits too: it can write only in the project's `out` folder and the temporary folder. It can't use the
+network, so build the project once with `ghul build` before you start the agent. That fetches the libraries that the
+project uses.
+
+These limits use Landlock, so you need Linux 6.12 or later on an x86-64 computer. On any other system, the model can't compile or run
+anything.
 
 ## using the library
 
@@ -125,8 +151,10 @@ runs on:
 | `Agent.Files` | reads and writes files, and decides which ones the agent can use |
 | `Agent.Transport` | sends a request to the model's service, and reads the reply as it arrives |
 | `Agent.Display` | shows the reply, the calls and the changes |
+| `Agent.Analyzer` | starts the compiler, and passes requests to it. You need it only for the tools that use the compiler |
+| `Agent.Runner` | compiles the project and runs its program. You need it only for the tool `run` |
 
-The files in `command/` implement all three for Linux. To give the model another tool, implement `Agent.Tool`.
+The files in `command/` implement all of them for Linux. To give the model another tool, implement `Agent.Tool`.
 
 `Agent.MESSAGES_MODEL` is the only part that uses the format of the Messages API. To use a service with another format,
 implement `Agent.Model`.
@@ -134,3 +162,9 @@ implement `Agent.Model`.
 ## tests
 
 `tests/run.sh` builds the agent and runs its tests. They don't need a model.
+
+`trials/run.sh` gives a model ten small tasks, and checks each result. Use it to compare models:
+
+```sh
+trials/run.sh results --address http://localhost:8181 --thinking-tokens 800
+```

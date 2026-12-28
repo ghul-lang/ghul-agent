@@ -1,0 +1,5 @@
+use default
+
+class ORDER(who: PERSON public, what: PRODUCT public) is
+    describe() -> string => "{who.name} buys {what.name} for {what.price}"
+si

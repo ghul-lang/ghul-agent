@@ -39,6 +39,8 @@ namespace Agent is
             ("not found: 'LIST'", "", "put `use default` on the first line of the file."),
             ("not found: 'MAP'", "", "put `use default` on the first line of the file."),
             ("not found in 'ARRAY[", "add", "an array can't grow. Make a list: `let items = LIST[int]()`, or `[1, 2] |> LIST()`."),
+            ("'append' not found in", "", "to put a value at the end of a list, use `add`: `items.add(x)`."),
+            ("'push' not found in 'LIST", "", "to put a value at the end of a list, use `add`: `items.add(x)`."),
             ("indexer is read-only", "", "an array can't be changed. Make a list: `[1, 2] |> LIST()`, or `repeat(0, n) |> LIST()`."),
             ("'length' not found in", "", "the size of a list, a map or an array is `count`. Only a string has `length`."),
             ("'count' not found in", "", "a sequence from `|>` doesn't have a size until you count it: `items |> count()`, or make a list first: `items |> LIST()`."),

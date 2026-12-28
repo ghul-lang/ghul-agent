@@ -1,0 +1,7 @@
+use default
+
+entry(args: string[]) is
+    for a in args do
+        write_line(a)
+    od
+si

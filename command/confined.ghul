@@ -96,7 +96,9 @@ class CONFINED is
             throw AgentException("there isn't a program to run")
         fi
 
-        need_system()
+        if !is_possible then
+            throw AgentException("this system can't limit a program")
+        fi
 
         let ruleset = _checked(_landlock_create(CREATE_RULESET, _numbers([ALL, 3L, 3L]), 24L, 0L), "Landlock")
         let variables = LIST[string]()
@@ -139,18 +141,18 @@ class CONFINED is
         fi
     si
 
-    /// Throws an `AgentException` if this can't limit a program here.
-    need_system() static is
+    /// Whether this system can limit a program: it needs an x86-64 processor, and Linux 6.12 or later with Landlock turned on.
+    is_possible: bool static is
         let names = repeat(0ub) |> VECTOR(65 * 6) |> ARRAY()
 
-        _checked(_system_name(names), "the system's name")
+        if !_system_name(names)? then
+            return false
+        fi
 
         let machine = Text.Encoding.utf8.get_string(names |> skip(65 * 4) |> filter(b => b != 0ub) |> take(6) |> ARRAY())
         let version = _landlock_create(CREATE_RULESET, null, 0L, 1L) ?? 0L
 
-        if machine !~ "x86_64" \/ version < LANDLOCK_VERSION then
-            throw AgentException("running programs safely needs an x86-64 computer with Linux 6.12 or later, and Landlock turned on")
-        fi
+        return machine =~ "x86_64" /\ version >= LANDLOCK_VERSION
     si
 
     _allow(ruleset: long, path: string, rights: long) static is

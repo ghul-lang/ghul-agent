@@ -1,0 +1,19 @@
+use default
+
+let people = [PERSON("Ann", 30), PERSON("Bob", 41)]
+let lamp = PRODUCT("lamp", 20)
+
+for p in people do
+    write_line(p.describe())
+    write_line(ORDER(p, lamp).describe())
+od
+
+let oldest: PERSON mut = people[0]
+
+for p in people do
+    if p.age > oldest.age then
+        oldest = p
+    fi
+od
+
+write_line("the oldest is {oldest.name}")

@@ -1,0 +1,1 @@
+Add a triangle to the shapes, with a base and a height. The program should accept it as `triangle 3 4`, which has the area 6.

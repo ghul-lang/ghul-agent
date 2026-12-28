@@ -113,7 +113,7 @@ END
 (cd "$folder/project" && ghul build)
 run "Break it, and repair it"
 [ "$status" = 0 ] || fail "a program gave $status"
-has request-2 "The compiler reports 1 errors"
+has request-2 "The compiler reports 1 error:"
 has request-2 "the program didn't run"
 has request-3 "The compiler doesn't report any errors."
 has request-3 'The program wrote:\n2 typed\nrefused\n'

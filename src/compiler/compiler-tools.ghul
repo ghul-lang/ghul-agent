@@ -23,7 +23,8 @@ namespace Agent is
             return report(await _compiler.check())
         si
 
-        /// What to add to the result of a tool that changed a file.
+        /// What to add to the result of a tool that changed a file. It only has the errors: a warning can be about something that was
+        /// there before, and a small model then changes that too.
         ///
         /// - path: the file
         /// - compiler: null if there isn't one
@@ -33,7 +34,7 @@ namespace Agent is
             fi
 
             try
-                return "\n\n{report(await compiler.check())}"
+                return "\n\n{report(await compiler.check() |> filter(p => p.is_error) |> list())}"
             catch e: ToolException
                 // The file has changed all the same.
                 return "\n\nThe project can't be checked: {e.message}"
@@ -48,8 +49,9 @@ namespace Agent is
 
             let result = Text.StringBuilder()
             let errors = problems |> count(p => p.is_error)
+            let counts = [_counted(errors, "error"), _counted(problems.count - errors, "warning")] |> filter(c => c !~ "") |> join(" and ")
 
-            result.append("The compiler reports {errors} errors and {problems.count - errors} warnings:")
+            result.append("The compiler reports {counts}:")
 
             for p in problems |> take(MOST_PROBLEMS) do
                 result.append("\n{p.place.name}:{p.place.line}: {if p.is_error then "error" else "warning" fi}: {p.message}\n    {p.place.text}")
@@ -65,6 +67,9 @@ namespace Agent is
 
             return result.to_string()
         si
+
+        _counted(count: int, name: string) -> string static =>
+            if count == 0 then "" elif count == 1 then "1 {name}" else "{count} {name}s" fi
     si
 
     class FIND_SYMBOL(compiler: COMPILER): Tool is

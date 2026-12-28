@@ -1,0 +1,1 @@
+Write the program. It gets a number n as its argument, and prints the numbers from 1 to n, one on each line. For a multiple of 3 it prints Fizz, for a multiple of 5 it prints Buzz, and for a multiple of both it prints FizzBuzz.
