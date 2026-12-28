@@ -27,6 +27,9 @@ namespace Agent is
     class DECLARATION(declaration: string public, owner: string public, place: LINE public) is
         /// The name without the parameters.
         name: string => declaration.split(['(', '[', ':', ' '])[0]
+
+        /// The name of what it's in, without the namespace and the type parameters.
+        owner_name: string => (let path = owner.split('[')[0]; path.substring(path.last_index_of('.') + 1))
     si
 
     /// What the compiler knows about the project. It always answers about the files as they are now.
@@ -60,6 +63,9 @@ namespace Agent is
 
         /// Everything in the project and its libraries that has a name with this text in it. The ones with exactly this name are first,
         /// and then the ones in the project.
+        ///
+        /// - name: the text. With a type's name and a dot before it, as in `LIST.add`, only what is in that type is found, and with
+        ///   nothing after the dot, everything in it
         find(name: string) -> Future[DECLARATION[]] is
             await _update()
 
@@ -67,7 +73,11 @@ namespace Agent is
 
             Json.set(request, "path", Json.of(""))
 
-            let wanted = name.to_lower()
+            let dot = name.last_index_of('.')
+            let owner = if dot < 0 then "" else name.substring(0, dot) fi
+            let owner_name = owner.substring(owner.last_index_of('.') + 1).to_lower()
+            let member = name.substring(dot + 1)
+            let wanted = member.to_lower()
             let reply = await _ask(request)
             let result = LIST[DECLARATION]()
 
@@ -81,7 +91,10 @@ namespace Agent is
                         let owner = ANALYSIS_MESSAGES.text(item, "qualifier") ?? ""
                         let found = DECLARATION(text, owner, _line(path, ANALYSIS_MESSAGES.number(item, "name_line")))
 
-                        if found.name.to_lower().contains(wanted) then
+                        // The owner can be a namespace too, as in `Text.StringBuilder`.
+                        if found.name.to_lower().contains(wanted) /\
+                            (owner_name =~ "" \/ found.owner_name.to_lower() =~ owner_name)
+                        then
                             result.add(found)
                         fi
                     fi
@@ -89,7 +102,7 @@ namespace Agent is
             od
 
             let rank = (d: DECLARATION) =>
-                (if d.name =~ name then 0 elif d.name.to_lower() =~ wanted then 1 else 2 fi) * 2 + (if d.place.name =~ "" then 1 else 0 fi)
+                (if d.name =~ member then 0 elif d.name.to_lower() =~ wanted then 1 else 2 fi) * 2 + (if d.place.name =~ "" then 1 else 0 fi)
 
             return result |> sort((a, b) => rank(a) - rank(b)) |> list()
         si

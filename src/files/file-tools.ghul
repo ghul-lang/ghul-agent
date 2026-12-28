@@ -2,14 +2,14 @@ namespace Agent is
     use default
     use Concurrency.Future
 
-    /// The tools for files: `list_files`, `read_file`, `search`, `edit_file` and `create_file`.
+    /// The tools for files: `list_files`, `read_file`, `search`, `edit_file`, `create_file` and `delete_file`.
     class FILE_TOOLS is
         /// All of them.
         ///
         /// - sources: the files that they use
         /// - compiler: checks the project after each change to a source file. It can be null
         all(sources: SOURCE_FILES, compiler: COMPILER?) -> Tool[] static =>
-            [LIST_FILES(sources), READ_FILE(sources), SEARCH(sources), EDIT_FILE(sources, compiler), CREATE_FILE(sources, compiler)]
+            [LIST_FILES(sources), READ_FILE(sources), SEARCH(sources), EDIT_FILE(sources, compiler), CREATE_FILE(sources, compiler), DELETE_FILE(sources, compiler)]
 
         /// All of them, without a compiler.
         all(sources: SOURCE_FILES) -> Tool[] static => all(sources, null)
@@ -325,6 +325,23 @@ namespace Agent is
             fi
 
             _sources.create(path, text)
+
+            return "done{await CHECK.after(path, _compiler)}"
+        si
+    si
+
+    class DELETE_FILE(sources: SOURCE_FILES, compiler: COMPILER?): Tool is
+        _sources
+        _compiler
+
+        name: string => "delete_file"
+        description: string => "Deletes a file that you made with create_file. You can't delete any other file."
+        parameters: PARAMETER[] => [PARAMETER.text("path", "The file, as you named it when you made it.")]
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            let path = arguments.text("path")
+
+            _sources.delete(path)
 
             return "done{await CHECK.after(path, _compiler)}"
         si

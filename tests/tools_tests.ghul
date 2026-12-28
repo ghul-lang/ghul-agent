@@ -152,3 +152,27 @@ undo_leaves_what_someone_else_changed() is
     assert setup.sources.undo() |> join() =~ "src/one.ghul: not put back, because it was changed since then"
     assert place.get("project/src/one.ghul") =~ "mine"
 si
+
+@test()
+only_deletes_what_it_made() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    assert refused(() => setup.run("delete_file", "{{\"path\":\"src/one.ghul\"}}")).contains("you didn't make")
+    setup.run("create_file", "{{\"path\":\"src/two.ghul\",\"text\":\"new\"}}")
+    setup.sources.begin_turn()
+    setup.run("delete_file", "{{\"path\":\"src/two.ghul\"}}")
+    refused(() => setup.sources.read("src/two.ghul"))
+
+    assert setup.sources.undo().count == 1
+    assert setup.sources.read("src/two.ghul") =~ "new"
+    assert setup.sources.undo().count == 1
+    refused(() => setup.sources.read("src/two.ghul"))
+    refused(() => setup.run("delete_file", "{{\"path\":\"src/two.ghul\"}}"))
+
+    // Made and deleted in one turn, which leaves nothing.
+    setup.run("create_file", "{{\"path\":\"src/two.ghul\",\"text\":\"new\"}}")
+    setup.run("delete_file", "{{\"path\":\"src/two.ghul\"}}")
+    setup.sources.undo()
+    refused(() => setup.sources.read("src/two.ghul"))
+si

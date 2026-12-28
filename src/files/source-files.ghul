@@ -1,8 +1,8 @@
 namespace Agent is
     use default
 
-    // One change that can be undone. `before` is null if the file was created.
-    class _STEP(path: string public, before: ubyte[]? public, after: ubyte[] public);
+    // One change that can be undone. `before` is null if the file was created, and `after` if it was deleted.
+    class _STEP(path: string public, before: ubyte[]? public, after: ubyte[]? public);
 
     /// The project's files as text. It records every change, so that the changes of a turn can be undone.
     ///
@@ -19,9 +19,13 @@ namespace Agent is
         _turns: LIST[LIST[_STEP]]
         _steps: LIST[_STEP]
 
+        // The files that `create` made, as they were named.
+        _created: SET[string]
+
         init(..) is
             _turns = LIST[LIST[_STEP]]()
             _steps = LIST[_STEP]()
+            _created = SET[string]()
         si
 
         /// Starts a new turn, so that `undo` leaves the changes from before.
@@ -70,8 +74,25 @@ namespace Agent is
             let after = _encode(text, [])
 
             _files.create(path, after)
+            _created.add(path)
             _steps.add(_STEP(path, null, after))
             _display.show(CHANGE(path, null, text))
+        si
+
+        /// Deletes a file that was made with `create`.
+        ///
+        /// Throws a `ToolException` if it wasn't, or if it can't be deleted.
+        delete(path: string) is
+            if !_created.contains(path) then
+                throw ToolException("you didn't make {path}, so you can't delete it")
+            fi
+
+            let before = _files.read(path)
+
+            _files.delete(path)
+            _created.remove(path)
+            _steps.add(_STEP(path, before, null))
+            _display.show(CHANGE(path, _decode(before), null))
         si
 
         /// Puts back the files that the last turn changed. A file that was changed again since then is left as it is, and so is
@@ -101,18 +122,33 @@ namespace Agent is
                 fi
 
                 try
-                    if !_equals(_files.read(step.path), step.after) then
+                    let now = step.after
+
+                    if !now? then
+                        _files.create(step.path, step.before!)
+                        _created.add(step.path)
+                        _display.show(CHANGE(step.path, null, _decode(step.before!)))
+
+                        if done.add(step.path) then
+                            result.add("{step.path}: put back")
+                        fi
+
+                        continue
+                    fi
+
+                    if !_equals(_files.read(step.path), now) then
                         throw ToolException("it was changed since then")
                     fi
 
-                    let now = _decode(step.after)
+                    let text = _decode(now)
 
                     if let before = step.before then
                         _files.write(step.path, before)
-                        _display.show(CHANGE(step.path, now, _decode(before)))
+                        _display.show(CHANGE(step.path, text, _decode(before)))
                     else
                         _files.delete(step.path)
-                        _display.show(CHANGE(step.path, now, null))
+                        _created.remove(step.path)
+                        _display.show(CHANGE(step.path, text, null))
                     fi
 
                     if done.add(step.path) then

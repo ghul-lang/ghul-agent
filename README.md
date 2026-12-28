@@ -89,13 +89,13 @@ ghul-agent --write src --thinking-tokens 800 --reference ghul/GHUL.md \
 The model can:
 
 - list folders, read files and search for text
-- edit a file and create a file
+- edit a file, create a file, and delete a file that it created
 - compile the project, and run its program
-- find a declaration by name, and everything that uses it
+- find a declaration by name, what is in a type, and everything that uses it
 - look something up in a text that you name with `--reference`
 
-After each change to a source file, the model gets the compiler's errors, so it can correct them. It can't delete a file,
-run any other program or use the internet.
+After each change to a source file, the model gets the compiler's errors, so it can correct them. It can't run
+any other program or use the internet.
 
 It can read the project's folder, and the folders that you name with `--write` and `--read`. It can't read hidden files,
 such as `.env` or anything in `.git`.

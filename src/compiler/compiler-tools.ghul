@@ -74,14 +74,17 @@ namespace Agent is
 
     class FIND_SYMBOL(compiler: COMPILER): Tool is
         MOST: int static => 30
+        MOST_MEMBERS: int static => 80
 
         _compiler
 
         name: string => "find_symbol"
         description: string =>
             "Finds types, functions, methods and properties by name, in the project and in ghūl's library. Use it to see whether "
-            "something exists, and what its parameters are."
-        parameters: PARAMETER[] => [PARAMETER.text("name", "The name, or a part of it.")]
+            "something exists, and what its parameters are. For a type, this also gives what is in it."
+        parameters: PARAMETER[] => [
+            PARAMETER.text("name", "The name, or a part of it. For something in a type, put the type before it, as in `LIST.add`.")
+        ]
 
         run(arguments: ARGUMENTS) -> Future[string] is
             let name = arguments.text("name").trim()
@@ -96,21 +99,25 @@ namespace Agent is
                 return "nothing has a name with {name} in it"
             fi
 
-            let lines = found |> map(d => _shown(d)) |> LIST()
-            let shown = LIST[string]()
-
             // A name can be there several times, such as once for each kind of number.
-            for l in lines do
-                if shown.count < MOST /\ !shown.contains(l) then
-                    shown.add(l)
+            let lines = found |> map(d => _shown(d)) |> SET() |> LIST()
+            let type_name = found[0].name
+            let members =
+                if type_name =~ name.substring(name.last_index_of('.') + 1) then
+                    await _compiler.find("{type_name}.") |> map(d => d.declaration) |> SET() |> LIST()
+                else
+                    LIST[string]()
                 fi
-            od
+
+            // The other names are less useful if this is a type.
+            let most = if members.count > 0 then 5 else MOST fi
+            let result = "{lines |> take(most) |> join("\n")}{if lines.count > most then "\n(cut: there are more)" else "" fi}"
 
             return
-                if found.count > MOST then
-                    "{shown |> join("\n")}\n(cut: there are more. Use a longer name)"
+                if members.count > 0 then
+                    "{result}\n\nIn {type_name}:\n{members |> take(MOST_MEMBERS) |> join("\n")}{if members.count > MOST_MEMBERS then "\n(cut: there are more)" else "" fi}"
                 else
-                    shown |> join("\n")
+                    result
                 fi
         si
 
