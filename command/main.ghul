@@ -134,6 +134,10 @@ entry(args: string[]) -> Concurrency.Future[int] is
     fi
 
     try
+        if args.count > 0 /\ args[0] =~ "--confined" then
+            CONFINED.become(args |> skip(1) |> list())
+        fi
+
         let options = OPTIONS(args)
         let files = LINUX_FILES(options.project, options.readable, options.writable)
         let has_color = !IO.Std.is_output_redirected /\ !(Ghul.environment()["NO_COLOR"]?)

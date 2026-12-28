@@ -1,0 +1,218 @@
+use default
+use Agent.AgentException
+use Ghul.Interop.elements
+use Ghul.Result
+
+@extern("libc", "syscall", variadic = 1, errno = -1)
+_landlock_create(call: long, rules: ARRAY[ubyte]?, size: long, flags: long) -> Result[long, int]
+
+@extern("libc", "syscall", variadic = 1, errno = -1)
+_landlock_add(call: long, ruleset: long, kind: long, rule: ARRAY[ubyte], flags: long) -> Result[long, int]
+
+@extern("libc", "syscall", variadic = 1, errno = -1)
+_landlock_restrict(call: long, ruleset: long, flags: long) -> Result[long, int]
+
+@extern("libc", "syscall", variadic = 1, errno = -1)
+_close_range(call: long, first: long, last: long, flags: long) -> Result[long, int]
+
+@extern("libc", "prctl", variadic = 1, errno = -1)
+_control(option: int, a: long, b: word, c: long, d: long) -> Result[int, int]
+
+@extern("libc", "setrlimit", errno = -1)
+_set_limit(resource: int, limit: ARRAY[ubyte]) -> Result[int, int]
+
+@extern("libc", "open", variadic = 2, errno = -1)
+_open_path(path: string, flags: int) -> Result[int, int]
+
+@extern("libc", "uname", errno = -1)
+_system_name(names: ARRAY[ubyte]) -> Result[int, int]
+
+@extern("libc", "strdup")
+_copy_text(text: string) -> word
+
+@extern("libc", "execve", errno = -1)
+_execute(program: string, arguments: word, environment: word) -> Result[int, int]
+
+/// Runs a program that can only do what it needs to. The command starts itself with these arguments, limits itself, and then becomes
+/// the program:
+///
+///     --confined <limit>... -- <program> <argument>...
+///
+/// Linux's Landlock limits which files it can use, and that it can only send signals to its own processes. A seccomp filter refuses
+/// sockets of every kind, so it can't use the network or talk to a service on the same computer. Nothing can undo this, and it
+/// includes every program that it starts.
+class CONFINED is
+    // Parts of Landlock's interface, which are the same on every kind of processor.
+    CREATE_RULESET: long static => 444L
+    ADD_RULE: long static => 445L
+    RESTRICT_SELF: long static => 446L
+    CLOSE_RANGE: long static => 436L
+
+    // The version of Landlock in Linux 6.12, the first that limits signals.
+    LANDLOCK_VERSION: long static => 6L
+
+    EXECUTE: long static => 1L
+    WRITE_FILE: long static => 2L
+    READ_FILE: long static => 4L
+    READ_FOLDER: long static => 8L
+    TRUNCATE: long static => 0x4000L
+
+    // What can be done with a file, as opposed to a folder.
+    ON_FILES: long static => 0x8000L | TRUNCATE | READ_FILE | WRITE_FILE | EXECUTE
+
+    // Everything that Landlock can refuse.
+    ALL: long static => 0xFFFFL
+
+    // All of it except making devices and sockets, and commands to devices.
+    ALL_WRITING: long static => ALL & \(0x40L | 0x200L | 0x800L | 0x8000L)
+
+    /// The limit that lets it read and run what is in a folder.
+    read(path: string) -> string static => "--read={path}"
+
+    /// The limit that lets it do anything in a folder.
+    write(path: string) -> string static => "--write={path}"
+
+    /// The limit that lets it see the names in a folder.
+    list(path: string) -> string static => "--list={path}"
+
+    /// The limit on its memory.
+    memory(bytes: long) -> string static => "--memory={bytes}"
+
+    /// Keeps it in the group of processes that it starts in, so that all of them can be terminated.
+    ONE_GROUP: string static => "--one-group"
+
+    /// Sets a variable of its environment, which is otherwise empty.
+    variable(name: string, value: string) -> string static => "--variable={name}={value}"
+
+    init() is si
+
+    /// Becomes a program with limits. It only returns if that fails, by throwing an `AgentException`.
+    ///
+    /// - arguments: the limits, `--`, the program's path and its arguments
+    become(arguments: string[]) static is
+        let split = 0..arguments.count |> find(i => arguments[i] =~ "--")
+
+        if !split? \/ split + 1 >= arguments.count then
+            throw AgentException("there isn't a program to run")
+        fi
+
+        _need_system()
+
+        let ruleset = _checked(_landlock_create(CREATE_RULESET, _numbers([ALL, 3L, 3L]), 24L, 0L), "Landlock")
+        let variables = LIST[string]()
+        let is_one_group mut = false
+
+        for limit in arguments |> take(split) do
+            let end = limit.index_of('=')
+            let value = limit.substring(end + 1)
+
+            case if end < 0 then limit else limit.substring(0, end) fi
+            when "--read" then _allow(ruleset, value, EXECUTE | READ_FILE | READ_FOLDER)
+            when "--write" then _allow(ruleset, value, ALL_WRITING)
+            when "--list" then _allow(ruleset, value, READ_FOLDER)
+            when "--memory" then
+                // RLIMIT_DATA is 2, and RLIMIT_CORE is 4.
+                let bytes = parse[long](value)!
+
+                _checked(_set_limit(2, _numbers([bytes, bytes])), "the memory limit")
+            when "--one-group" then is_one_group = true
+            when "--variable" then variables.add(value)
+            else throw AgentException("there isn't a limit {limit}")
+            esac
+        od
+
+        _checked(_set_limit(4, _numbers([0L, 0L])), "the limit on core files")
+
+        // PR_SET_NO_NEW_PRIVS is 38. Without it, the program could run another one that has more rights.
+        _checked(_control(38, 1L, 0w, 0L, 0L), "the limit on rights")
+        _checked(_landlock_restrict(RESTRICT_SELF, ruleset, 0L), "Landlock")
+        _filter(is_one_group)
+
+        // Close every file but the standard ones when the program starts. CLOSE_RANGE_CLOEXEC is 4.
+        _checked(_close_range(CLOSE_RANGE, 3L, 0xFFFF_FFFFL, 4L), "closing files")
+
+        let program = arguments[split + 1]
+        let failed = _execute(program, elements(_texts(arguments |> skip(split + 1))), elements(_texts(variables)))
+
+        if let e: Result.ERROR[int, int] = failed then
+            throw AgentException("{program} didn't start: {_error_text(e.error)}")
+        fi
+    si
+
+    // Throws an `AgentException` if this can't limit a program here.
+    _need_system() static is
+        let names = repeat(0ub) |> VECTOR(65 * 6) |> ARRAY()
+
+        _checked(_system_name(names), "the system's name")
+
+        let machine = Text.Encoding.utf8.get_string(names |> skip(65 * 4) |> filter(b => b != 0ub) |> take(6) |> ARRAY())
+        let version = _landlock_create(CREATE_RULESET, null, 0L, 1L) ?? 0L
+
+        if machine !~ "x86_64" \/ version < LANDLOCK_VERSION then
+            throw AgentException("running programs safely needs an x86-64 computer with Linux 6.12 or later, and Landlock turned on")
+        fi
+    si
+
+    _allow(ruleset: long, path: string, rights: long) static is
+        // O_PATH and O_CLOEXEC.
+        let opened = _open_path(path, 0x200000 | 0x80000)
+
+        // Something that doesn't exist can't be used either.
+        if let ok: Result.OK[int, int] = opened then
+            let file = use DESCRIPTOR(ok.value)
+            let here = if IO.Directory.exists(path) then rights else rights & ON_FILES fi
+            let rule = [byte_of(here, i) for i in 0..8] ++ [byte_of(long(file.number), i) for i in 0..4]
+
+            _checked(_landlock_add(ADD_RULE, ruleset, 1L, rule |> ARRAY(), 0L), "Landlock")
+        fi
+    si
+
+    // Refuses some of the system's calls, with the error EPERM.
+    _filter(is_one_group: bool) static is
+        // socket, ptrace, unshare, mount, the calls for keys, perf_event_open, process_vm_readv and process_vm_writev, bpf,
+        // userfaultfd, io_uring_setup, which can open sockets itself, and pidfd_getfd.
+        let refused = [41, 101, 272, 165, 248, 249, 250, 298, 310, 311, 321, 323, 425, 438] ++ (if is_one_group then [109, 112] else [] fi)
+            |> list()
+        let code = LIST[long]()
+
+        // Terminate it if the call isn't for x86-64.
+        code.add(_step(0x20, 0, 0, 4L))
+        code.add(_step(0x15, 1, 0, 0xC000003EL))
+        code.add(_step(0x06, 0, 0, 0x80000000L))
+        code.add(_step(0x20, 0, 0, 0L))
+
+        // The same calls have other numbers from here on.
+        code.add(_step(0x35, refused.count + 1, 0, 0x40000000L))
+
+        for i in 0..refused.count do
+            code.add(_step(0x15, refused.count - i, 0, long(refused[i])))
+        od
+
+        code.add(_step(0x06, 0, 0, 0x7FFF0000L))
+        code.add(_step(0x06, 0, 0, 0x50001L))
+
+        let steps = _numbers(code)
+        let program = _numbers([long(code.count), long(elements(steps))])
+
+        // PR_SET_SECCOMP is 22, and SECCOMP_MODE_FILTER is 2.
+        _checked(_control(22, 2L, elements(program), 0L, 0L), "the limit on calls")
+        assert steps.count > 0
+    si
+
+    // One step of the filter: what to do, how many steps to skip if it's true and if it isn't, and a number.
+    _step(operation: int, if_true: int, if_false: int, number: long) -> long static =>
+        long(operation) | (long(if_true) << 16) | (long(if_false) << 24) | (number << 32)
+
+    byte_of(number: long, index: int) -> ubyte static => ubyte((number >> (index * 8)) & 0xFFL)
+
+    _numbers(numbers: long[]) -> ARRAY[ubyte] static => [byte_of(n, i) for n in numbers for i in 0..8] |> ARRAY()
+
+    // The addresses of copies that C can read, and 0 after the last one.
+    _texts(texts: string{}) -> ARRAY[word] static => (texts |> map(t => _copy_text(t))) ++ [0w] |> ARRAY()
+
+    _checked[T](result: Result[T, int], what: string) -> T static =>
+        case result
+        when ok: Result.OK[T, int] then ok.value
+        when e: Result.ERROR[T, int] then throw AgentException("{what} can't be set: {_error_text(e.error)}")
+        esac
+si
