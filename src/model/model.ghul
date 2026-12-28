@@ -1,0 +1,21 @@
+namespace Agent is
+    use Concurrency.Future
+    use Ghul.Result
+
+    /// A language model, or a service that has one.
+    trait Model open is
+        /// Sends a request in the format of Anthropic's Messages API, and returns when the reply starts.
+        ///
+        /// - request: the request, as JSON
+        send(request: string) -> Future[Result[Reply, IO.Error]]
+    si
+
+    /// A reply that is still arriving. Disposing it stops it.
+    trait Reply: Ghul.Disposable open is
+        /// The HTTP status, which is 200 if the model is replying.
+        status: int
+
+        /// The next bytes, split anywhere, or null at the end. A call that waits when the reply is disposed returns an error.
+        read() -> Future[Result[ubyte[]?, IO.Error]]
+    si
+si

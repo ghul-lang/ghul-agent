@@ -1,0 +1,86 @@
+namespace Agent is
+    use default
+
+    /// Splits a stream of server-sent events into the data of each event. The bytes can be split anywhere.
+    class EVENT_READER is
+        /// The most bytes that one event can have.
+        MOST_BYTES: int static => 16_000_000
+
+        _line: LIST[ubyte]
+        _data: LIST[ubyte]
+        _has_data: bool
+
+        init() is
+            _line = LIST[ubyte]()
+            _data = LIST[ubyte]()
+        si
+
+        /// Takes the next bytes, and returns the data of each event that they complete.
+        ///
+        /// - bytes: what arrived
+        ///
+        /// Throws an `AgentException` if an event is too long.
+        add(bytes: ubyte[]) -> string[] is
+            let result = LIST[string]()
+
+            for b in bytes do
+                if b != 0x0A`ub then
+                    if _line.count + _data.count >= MOST_BYTES then
+                        throw AgentException("the model's reply has an event that is too long")
+                    fi
+
+                    _line.add(b)
+                elif let data = _end_line() then
+                    result.add(data)
+                fi
+            od
+
+            return result
+        si
+
+        // An empty line ends an event.
+        _end_line() -> string? is
+            if _line.count > 0 /\ _line[_line.count - 1] == 0x0D`ub then
+                _line.remove_at(_line.count - 1)
+            fi
+
+            if _line.count == 0 then
+                if !_has_data then
+                    return null
+                fi
+
+                let result = Text.Encoding.utf8.get_string(_data |> ARRAY())
+
+                _data.clear()
+                _has_data = false
+
+                return result
+            fi
+
+            // Other fields, such as `event`, repeat what the data says. A line that starts with a colon is a comment.
+            if _starts_with_data() then
+                let start = if _line.count > 5 /\ _line[5] == 0x20`ub then 6 else 5 fi
+
+                if _has_data then
+                    _data.add(0x0A`ub)
+                fi
+
+                for i in start.._line.count do
+                    _data.add(_line[i])
+                od
+
+                _has_data = true
+            fi
+
+            _line.clear()
+
+            return null
+        si
+
+        _starts_with_data() -> bool is
+            let name = "data:"
+
+            return _line.count >= name.length /\ 0..name.length |> all(i => int(_line[i]) == int(name[i]))
+        si
+    si
+si

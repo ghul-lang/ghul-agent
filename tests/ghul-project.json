@@ -1,0 +1,19 @@
+{
+    "name": "ghul-agent-tests",
+    "kind": "program",
+    "targets": ["native"],
+    "sources": ["program.ghul"],
+    "dependencies": {
+        "ghul-runtime": { "version": ">=64.7.0" },
+        "ghul-agent": { "path": ".." }
+    },
+    "test": {
+        "sources": ["*_tests.ghul", "pretend.ghul", "../command/linux-files.ghul"],
+        "dependencies": {
+            "ghul-testing": {
+                "git": "https://github.com/ghul-lang/ghul-testing",
+                "version": ">=0.7.0"
+            }
+        }
+    }
+}

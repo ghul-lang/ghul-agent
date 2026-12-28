@@ -1,0 +1,9 @@
+{
+    "name": "ghul-agent",
+    "kind": "library",
+    "targets": ["native"],
+    "sources": ["src/**/*.ghul"],
+    "dependencies": {
+        "ghul-runtime": { "version": ">=64.7.0" }
+    }
+}

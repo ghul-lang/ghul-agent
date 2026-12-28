@@ -1,0 +1,205 @@
+use default
+use Agent.Ending
+use Json.Value
+
+// An agent with pretend replies, and the files of a playground.
+class TRIAL(place: PLAYGROUND, replies: (status: int, text: string)[], size: int) is
+    model: PRETEND_MODEL
+    record: RECORD
+    agent: Agent.AGENT
+
+    init(..) is
+        model = PRETEND_MODEL(replies, size)
+        record = RECORD()
+        agent = Agent.AGENT(model, Agent.FILE_TOOLS.all(Agent.SOURCE_FILES(place.files, record)), "be brief", record)
+    si
+
+    ask(text: string) -> Ending => agent.ask(text).result
+
+    // The messages of the last request.
+    messages: LIST[Value] => Json.as_array(Json.get(model.requests[model.requests.count - 1], "messages")!)!
+
+    // The results of tools in the last message.
+    results: (text: string, is_error: bool)[] =>
+        [(text = Agent.REPLY_READER.text_of(b, "content") ?? "", is_error = Json.get(b, "is_error")?)
+            for b in Json.as_array(Json.get(messages[messages.count - 1], "content")!)!]
+si
+
+ok(text: string) -> (status: int, text: string) => (status = 200, text = text)
+
+done() -> (status: int, text: string) => ok(REPLY().say("done").end("end_turn"))
+
+reason_of(ending: Ending) -> string =>
+    case ending
+    when f: Ending.FAILED then f.reason
+    when Ending.FINISHED then "finished"
+    when Ending.STOPPED then "stopped"
+    esac
+
+@test()
+a_reply_can_be_split_anywhere() is
+    let place = use PLAYGROUND()
+    let first = REPLY()
+        .block("{{\"type\":\"thinking\",\"thinking\":\"\"}}",
+            [REPLY.delta("thinking_delta", "thinking", "hm… 😀"), REPLY.delta("signature_delta", "signature", "s1")])
+        .block("{{\"type\":\"newer_kind\",\"data\":[1,2]}}", ["{{\"type\":\"newer_delta\",\"x\":1}}"])
+        .say("Reading ūü.")
+        .call("t1", "read_file", "{{\"path\":\"src/one.ghul\"}}")
+        .end("tool_use")
+
+    for size in [1, 2, 3, 7, 64, 1_000_000] do
+        let trial = TRIAL(place, [ok(first), done()], size)
+
+        assert reason_of(trial.ask("go")) =~ "finished"
+        assert trial.record.text.to_string() =~ "Reading ūü.done"
+        assert trial.record.thinking.to_string() =~ "hm… 😀"
+        assert trial.results[0] =~ (text = "1\tfirst\n2\tsecond\n3\tthird", is_error = false)
+        assert trial.agent.input_tokens == 105L /\ trial.agent.output_tokens == 14L
+
+        // Everything goes back as it came.
+        assert Json.write(Json.get(trial.messages[1], "content")!) =~
+            "[{{\"type\":\"thinking\",\"thinking\":\"hm… 😀\",\"signature\":\"s1\"}},{{\"type\":\"newer_kind\",\"data\":[1,2]}},"
+            "{{\"type\":\"text\",\"text\":\"Reading ūü.\"}},"
+            "{{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read_file\",\"input\":{{\"path\":\"src/one.ghul\"}}}}]"
+    od
+si
+
+@test()
+the_conversation_only_grows() is
+    let place = use PLAYGROUND()
+    let trial = TRIAL(place, [ok(REPLY().call("t1", "list_files", "").end("tool_use")), done(), done()], 50)
+
+    trial.ask("one")
+    trial.ask("two")
+
+    let last = trial.messages |> map(m => Json.write(m)) |> LIST()
+
+    assert last.count == 5
+
+    for i in 0..2 do
+        let earlier = Json.as_array(Json.get(trial.model.requests[i], "messages")!)! |> map(m => Json.write(m)) |> LIST()
+
+        assert 0..earlier.count |> all(j => earlier[j] =~ last[j])
+    od
+
+    assert trial.model.requests |> all(r => Json.write(Json.get(r, "tools")!) =~ Json.write(Json.get(trial.model.requests[0], "tools")!))
+si
+
+@test()
+two_calls_give_one_message() is
+    let place = use PLAYGROUND()
+    let trial =
+        TRIAL(
+            place,
+            [ok(REPLY().call("a", "list_files", "{{}}").call("b", "read_file", "{{\"path\":\"nope\"}}").end("tool_use")), done()],
+            9)
+
+    trial.ask("go")
+    assert trial.messages.count == 3
+    assert trial.results |> map(r => r.is_error) |> list() =~ [false, true]
+    assert trial.results[1].text =~ "nope doesn't exist"
+si
+
+// llama-server starts a block before the last one stops.
+@test()
+blocks_can_overlap() is
+    let place = use PLAYGROUND()
+    let event = (data: string) => "data: {data}\r\n\r\n"
+    let text =
+        [
+            "{{\"type\":\"message_start\",\"message\":{{\"usage\":{{\"input_tokens\":1}}}}}}",
+            "{{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{{\"type\":\"thinking\",\"thinking\":\"\"}}}}",
+            "{{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"list_files\"}}}}",
+            "{{\"type\":\"ping\"}}",
+            "{{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{{\"type\":\"input_json_delta\",\"partial_json\":\"{{}}\"}}}}",
+            "{{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"signature_delta\",\"signature\":\"\"}}}}",
+            "{{\"type\":\"content_block_stop\",\"index\":0}}",
+            "{{\"type\":\"content_block_stop\",\"index\":1}}",
+            "{{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"tool_use\"}}}}",
+            "{{\"type\":\"message_stop\"}}"
+        ] |> map(event) |> string()
+    let trial = TRIAL(place, [ok(": a comment\n\n{text}"), done()], 11)
+
+    assert reason_of(trial.ask("go")) =~ "finished"
+    assert trial.results[0].text =~ "src/\nreadme.md"
+si
+
+@test()
+arguments_that_are_not_json_do_not_run() is
+    let place = use PLAYGROUND()
+    let trial = TRIAL(place, [ok(REPLY().call("t", "create_file", "{{\"path\":\"src/x\",").end("tool_use")), done()], 30)
+
+    trial.ask("go")
+    assert trial.results[0] =~ (text = "the arguments aren't valid JSON", is_error = true)
+    assert Json.write(trial.messages[1]).contains("\"input\":{{}}")
+si
+
+@test()
+a_reply_that_was_cut_off_does_not_run() is
+    let place = use PLAYGROUND()
+    let call = "{{\"path\":\"src/x\",\"text\":\"half\"}}"
+    let trial = TRIAL(place, [ok(REPLY().call("t", "create_file", call).end("max_tokens")), done(), ok(REPLY().say("a").end("max_tokens"))], 30)
+
+    assert reason_of(trial.ask("go")) =~ "finished"
+    assert trial.results[0].is_error /\ trial.results[0].text.contains("cut off")
+    assert !IO.File.exists("{place.project}/src/x")
+    assert reason_of(trial.ask("go")).contains("cut off")
+si
+
+@test()
+a_failure_leaves_a_conversation_that_can_go_on() is
+    let place = use PLAYGROUND()
+    let trial =
+        TRIAL(
+            place,
+            [
+                ok(REPLY().say("half").cut),
+                (status = 529, text = "{{\"type\":\"error\",\"error\":{{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}}}"),
+                (status = 502, text = "<html>"),
+                ok("{REPLY().cut}data: {{\"type\":\"error\",\"error\":{{\"message\":\"broke\"}}}}\n\n"),
+                ok("data: nonsense\n\n"),
+                ok(REPLY().say("no").end("refusal")),
+                ok(REPLY().end("end_turn")),
+                done()
+            ],
+            20)
+
+    assert reason_of(trial.ask("1")) =~ "the model's reply ended early"
+    assert reason_of(trial.ask("2")) =~ "the model's service refused the request: Overloaded"
+    assert reason_of(trial.ask("3")) =~ "the model's service refused the request: status 502"
+    assert reason_of(trial.ask("4")) =~ "the model's service failed: broke"
+    assert reason_of(trial.ask("5")).contains("expected format")
+    assert reason_of(trial.ask("6")).contains("declined")
+    assert reason_of(trial.ask("7")).contains("empty")
+    assert reason_of(trial.ask("8")) =~ "finished"
+    assert trial.messages.count == 1
+    assert reason_of(trial.ask("9")).contains("can't be reached")
+si
+
+@test()
+a_turn_does_not_go_on_forever() is
+    let place = use PLAYGROUND()
+    let trial = TRIAL(place, 1::40 |> map(i => ok(REPLY().call("t{i}", "list_files", "{{}}").end("tool_use"))) |> list(), 500)
+
+    assert reason_of(trial.ask("go")).contains("25 requests")
+    assert trial.model.requests.count == 25
+
+    let failing = TRIAL(place, 1::40 |> map(i => ok(REPLY().call("t{i}", "nothing", "{{}}").end("tool_use"))) |> list(), 500)
+
+    assert reason_of(failing.ask("go")).contains("repeated a call")
+    assert failing.model.requests.count == 3
+si
+
+@test()
+stopping_drops_the_reply() is
+    let place = use PLAYGROUND()
+    let trial = TRIAL(place, [ok(REPLY().call("t", "create_file", "{{\"path\":\"src/x\",\"text\":\"\"}}").end("tool_use")), done()], 40)
+
+    trial.model.on_read = () => trial.agent.stop()
+    assert reason_of(trial.ask("go")) =~ "stopped"
+    assert !IO.File.exists("{place.project}/src/x")
+
+    trial.model.on_read = () is si
+    assert reason_of(trial.ask("again")) =~ "finished"
+    assert trial.messages.count == 1
+si

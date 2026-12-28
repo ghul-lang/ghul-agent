@@ -1,0 +1,345 @@
+use default
+use Agent.AgentException
+use Agent.PLACE
+use Agent.ToolException
+use Ghul.Result
+
+@extern("libc", "realpath", result = "take")
+_real_path(path: string, buffer: word) -> string?
+
+@extern("libc", "syscall", variadic = 1, errno = -1)
+_open_at(call: long, folder: int, path: string, how: ARRAY[ubyte], size: long) -> Result[long, int]
+
+@extern("libc", "statx", errno = -1)
+_status(folder: int, path: string, flags: int, mask: uint, status: ARRAY[ubyte]) -> Result[int, int]
+
+@extern("libc", "faccessat", errno = -1)
+_can_access(folder: int, path: string, mode: int, flags: int) -> Result[int, int]
+
+@extern("libc", "read", errno = -1)
+_read(descriptor: int, buffer: ARRAY[ubyte], count: word) -> Result[long, int]
+
+@extern("libc", "write", errno = -1)
+_write(descriptor: int, buffer: ARRAY[ubyte], count: word) -> Result[long, int]
+
+@extern("libc", "fchmod", errno = -1)
+_set_mode(descriptor: int, mode: uint) -> Result[int, int]
+
+@extern("libc", "mkdirat", errno = -1)
+_make_folder(folder: int, path: string, mode: uint) -> Result[int, int]
+
+@extern("libc", "renameat2", errno = -1)
+_rename(from_folder: int, from: string, to_folder: int, to: string, flags: uint) -> Result[int, int]
+
+@extern("libc", "unlinkat", errno = -1)
+_unlink(folder: int, path: string, flags: int) -> Result[int, int]
+
+@extern("libc", "readlinkat")
+_read_link(folder: int, path: string, buffer: ARRAY[ubyte], size: word) -> long
+
+@extern("libc", "close")
+_close(descriptor: int) -> int
+
+@extern("libc", "strerror", result = "copy")
+_error_text(code: int) -> string
+
+// An open file or folder.
+class DESCRIPTOR(number: int public): Ghul.Disposable is
+    dispose() is
+        _close(number)
+    si
+si
+
+/// The files on Linux.
+///
+/// `FOLDERS` decides which paths are allowed, after all the links in them are followed. Then every file is opened from the folder in
+/// the list that it's in, with `openat2`, and Linux itself refuses a way there that has a link in it or leaves that folder. So it
+/// doesn't matter if another program changes the folders in between.
+class LINUX_FILES: Agent.Files is
+    // The numbers here are the same for Linux on x86-64 and on Arm.
+    OPENAT2: long static => 437L
+    HERE: int static => -100
+    WRITE_ONLY: long static => 1L
+    CREATE: long static => 0x40L
+    EXCLUSIVE: long static => 0x80L
+    NO_WAIT: long static => 0x800L
+    CLOSE_ON_EXEC: long static => 0x80000L
+    PATH_ONLY: long static => 0x200000L
+
+    // Don't follow links of any kind, and don't leave the folder.
+    RESOLVE: int static => 2 | 4 | 8
+
+    NOT_FOUND: int static => 2
+    EXISTS: int static => 17
+    LEAVES: int static => 18
+    IS_LINK: int static => 40
+
+    MOST_BYTES: long static => 16_000_000L
+
+    _folders: Agent.FOLDERS
+    _roots: MAP[string, DESCRIPTOR]
+    _random: Ghul.Random
+
+    /// - project: the project's folder
+    /// - readable: other folders that can be read
+    /// - writable: the folders that can be written
+    ///
+    /// Throws an `AgentException` if one of them isn't a folder, or if a folder to write in is a whole home folder or disk.
+    init(project: string, readable: string[], writable: string[]) is
+        _roots = MAP[string, DESCRIPTOR]()
+        _random = Ghul.Random()
+
+        let home = if let h = Ghul.environment()["HOME"] then _real_path(h, 0w) else null fi
+
+        _folders =
+            Agent.FOLDERS(
+                _root(project),
+                [_root(f) for f in readable],
+                [_root(f) for f in writable])
+
+        for folder in _folders.writable do
+            if folder =~ "/" \/ folder =~ home then
+                throw AgentException("{folder} is too much to let the agent write in. Choose a folder in it")
+            fi
+        od
+    si
+
+    /// The project's folder, as an absolute path without links.
+    project: string => _folders.project
+
+    /// The folders that can be written, as absolute paths without links.
+    writable: string[] => _folders.writable
+
+    list(path: string) -> Agent.ENTRY[] is
+        let folder = use _open(_folders.to_read(_follow(path)), PATH_ONLY, path)
+        let result = LIST[Agent.ENTRY]()
+
+        try
+            // The descriptor stays the same folder, whatever happens to its name.
+            let here = "/proc/self/fd/{folder.number}/"
+            let name_of = (p: string) => IO.Path.get_file_name(p) ?? ""
+
+            for name in IO.Directory.get_directories(here) |> map(name_of) do
+                result.add(Agent.ENTRY(name, !_is_link(folder, name)))
+            od
+
+            for name in IO.Directory.get_files(here) |> map(name_of) do
+                result.add(Agent.ENTRY(name, false))
+            od
+        catch e: IO.IOException
+            throw ToolException("{path} can't be listed. Is it a folder?")
+        catch e: Ghul.UnauthorizedAccessException
+            throw ToolException("{path} can't be listed: you don't have permission")
+        yrt
+
+        return result |> filter(e => !e.name.starts_with(".")) |> LIST()
+    si
+
+    read(path: string) -> ubyte[] is
+        // Without NO_WAIT, opening a pipe can wait forever.
+        let file = use _open(_folders.to_read(_follow(path)), NO_WAIT, path)
+        let size = _regular(file, path).size
+
+        if size > MOST_BYTES then
+            throw ToolException("{path} is too long: it has {size} bytes")
+        fi
+
+        let result = LIST[ubyte]()
+        let buffer = repeat(0ub, 65_536) |> ARRAY()
+
+        while result.count <= MOST_BYTES do
+            let count = int(_done(_read(file.number, buffer, 65_536w), path))
+
+            if count == 0 then
+                return result
+            fi
+
+            for i in 0..count do
+                result.add(buffer[i])
+            od
+        od
+
+        throw ToolException("{path} is too long")
+    si
+
+    write(path: string, bytes: ubyte[]) is
+        let place = _folders.to_write(_follow(path))
+        let folder = use _open(_parent(place), PATH_ONLY, path)
+        let name = place.names[place.names.count - 1]
+
+        // This checks that it's a file, and not a link that was put there a moment ago.
+        let file = use _open_from(folder, name, PATH_ONLY, 0, path)
+        let mode = _regular(file, path).mode
+
+        _done(_can_access(folder.number, name, 2, 0), path)
+
+        // The file is replaced and not written into, so it's never half written. If it has a second name outside the folder,
+        // what is there stays as it was.
+        let copy = _write_copy(folder, name, bytes, mode, path)
+
+        _move(folder, copy, name, 0`u, path)
+    si
+
+    create(path: string, bytes: ubyte[]) is
+        let place = _folders.to_write(_follow(path))
+        let folder = use _make_parent(place, path)
+        let name = place.names[place.names.count - 1]
+        let copy = _write_copy(folder, name, bytes, 0x1A4, path)
+
+        // 1 is RENAME_NOREPLACE.
+        _move(folder, copy, name, 1`u, path)
+    si
+
+    delete(path: string) is
+        let place = _folders.to_write(_follow(path))
+        let folder = use _open(_parent(place), PATH_ONLY, path)
+        let name = place.names[place.names.count - 1]
+        let file = use _open_from(folder, name, PATH_ONLY, 0, path)
+
+        _regular(file, path)
+        _done(_unlink(folder.number, name, 0), path)
+    si
+
+    // For tests only: opens a place that was allowed before.
+    open_for_testing(place: PLACE) => _open(place, 0L, place.names |> join("/")).dispose()
+
+    _root(path: string) -> string is
+        let result = _real_path(path, 0w)
+
+        if !result? \/ !IO.Directory.exists(result) then
+            throw AgentException("{path} isn't a folder")
+        fi
+
+        if !_roots.contains_key(result) then
+            let opened = _open_at(OPENAT2, HERE, result, _how(PATH_ONLY, 0, 0), 24L)
+
+            if let failed: Result.ERROR[long, int] = opened then
+                throw AgentException("{path} can't be used: {_error_text(failed.error)}")
+            fi
+
+            _roots[result] = DESCRIPTOR(int(opened!))
+        fi
+
+        return result
+    si
+
+    // The absolute path without links. The end of it doesn't have to exist.
+    _follow(path: string) -> string is
+        let missing = LIST[string]()
+        let start mut = _folders.absolute(path)
+
+        do
+            if let real = _real_path(start, 0w) then
+                missing.reverse()
+
+                return if missing.count == 0 then real else "{real.trim_end('/')}/{missing |> join("/")}" fi
+            fi
+
+            missing.add(IO.Path.get_file_name(start) ?? "")
+            start = IO.Path.get_directory_name(start) ?? "/"
+        od
+
+        return start
+    si
+
+    _parent(place: PLACE) -> PLACE => PLACE(place.root, place.names |> take(place.names.count - 1) |> LIST())
+
+    _open(place: PLACE, flags: long, path: string) -> DESCRIPTOR =>
+        _open_from(_roots[place.root], if place.names.count == 0 then "." else place.names |> join("/") fi, flags, 0, path)
+
+    _open_from(folder: DESCRIPTOR, name: string, flags: long, mode: int, path: string) -> DESCRIPTOR =>
+        DESCRIPTOR(int(_done(_open_at(OPENAT2, folder.number, name, _how(flags, mode, RESOLVE), 24L), path)))
+
+    // C's struct open_how: three 64-bit numbers.
+    _how(flags: long, mode: int, resolve: int) -> ARRAY[ubyte] =>
+        [flags | CLOSE_ON_EXEC, long(mode), long(resolve)]
+            |> flat_map(n => 0..8 |> map(i => cast ubyte((n >> (i * 8)) & 0xFFL)))
+            |> ARRAY()
+
+    // Opens the folder that a new file goes in, and makes the folders that aren't there.
+    _make_parent(place: PLACE, path: string) -> DESCRIPTOR is
+        let result mut = _open(PLACE(place.root, []), PATH_ONLY, path)
+
+        for name in place.names |> take(place.names.count - 1) do
+            let folder = use result
+
+            // It's fine if it exists already. If it isn't a folder, opening something in it fails.
+            let made = _make_folder(folder.number, name, 0x1FF`u)
+
+            if let failed: Result.ERROR[int, int] = made /\ failed.error != EXISTS then
+                throw ToolException(_reason(failed.error, path))
+            fi
+
+            result = _open_from(folder, name, PATH_ONLY, 0, path)
+        od
+
+        return result
+    si
+
+    // Returns the name of a new file in the folder, which has the bytes.
+    _write_copy(folder: DESCRIPTOR, name: string, bytes: ubyte[], mode: int, path: string) -> string is
+        let copy = ".{name}.agent-{_random.next(1_000_000_000)}"
+        let file = use _open_from(folder, copy, WRITE_ONLY | CREATE | EXCLUSIVE, 0x180, path)
+
+        try
+            let rest mut = bytes |> ARRAY()
+
+            while rest.count > 0 do
+                let count = int(_done(_write(file.number, rest, word(rest.count)), path))
+
+                rest = rest |> skip(count) |> ARRAY()
+            od
+
+            _done(_set_mode(file.number, uint(mode)), path)
+        catch e: ToolException
+            let _ = _unlink(folder.number, copy, 0)
+            throw e
+        yrt
+
+        return copy
+    si
+
+    _move(folder: DESCRIPTOR, from: string, to: string, flags: uint, path: string) is
+        let moved = _rename(folder.number, from, folder.number, to, flags)
+
+        if let failed: Result.ERROR[int, int] = moved then
+            let _ = _unlink(folder.number, from, 0)
+            throw ToolException(_reason(failed.error, path))
+        fi
+    si
+
+    // The size and the permissions of a file. In C's struct statx, the mode is at 28 and the size is at 40.
+    _regular(file: DESCRIPTOR, path: string) -> (size: long, mode: int) is
+        let status = repeat(0ub, 256) |> ARRAY()
+
+        // 0x1000 is AT_EMPTY_PATH: the status of the descriptor itself.
+        _done(_status(file.number, "", 0x1000, 0x7FF`u, status), path)
+
+        let mode = int(status[28]) + int(status[29]) * 256
+
+        if (mode & 0xF000) != 0x8000 then
+            throw ToolException("{path} isn't a file")
+        fi
+
+        return (size = 0..8 |> map(i => long(status[40 + i]) << (i * 8)) |> sum(), mode = mode & 0xFFF)
+    si
+
+    _is_link(folder: DESCRIPTOR, name: string) -> bool => _read_link(folder.number, name, repeat(0ub, 1) |> ARRAY(), 1w) >= 0L
+
+    _done[T](result: Result[T, int], path: string) -> T is
+        if let failed: Result.ERROR[T, int] = result then
+            throw ToolException(_reason(failed.error, path))
+        fi
+
+        return result!
+    si
+
+    _reason(code: int, path: string) -> string =>
+        case code
+        when NOT_FOUND then "{path} doesn't exist"
+        when EXISTS then "{path} exists already. To change it, use edit_file"
+        when LEAVES then "{path} leaves the folder that it's in"
+        when IS_LINK then "{path} is a link that can't be used"
+        else "{path} can't be used: {_error_text(code)}"
+        esac
+si

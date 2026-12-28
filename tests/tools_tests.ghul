@@ -1,0 +1,154 @@
+use default
+use Agent.ToolException
+use Json.Value
+
+// The tools with the files of a playground.
+class SETUP(place: PLAYGROUND public) is
+    record: RECORD
+    sources: Agent.SOURCE_FILES
+
+    init(..) is
+        record = RECORD()
+        sources = Agent.SOURCE_FILES(place.files, record)
+    si
+
+    run(name: string, arguments: string) -> string is
+        let tool = Agent.FILE_TOOLS.all(sources) |> find(t => t.name =~ name)
+
+        return tool!.run(Agent.ARGUMENTS(Json.parse(arguments))).result
+    si
+
+    edit(old: string, new_text: string) -> string is
+        let arguments = Json.object()
+
+        Json.set(arguments, "path", Json.of("src/one.ghul"))
+        Json.set(arguments, "old_text", Json.of(old))
+        Json.set(arguments, "new_text", Json.of(new_text))
+
+        return run("edit_file", Json.write(arguments))
+    si
+si
+
+@test()
+reads_lines_with_numbers() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    assert setup.run("read_file", "{{\"path\":\"src/one.ghul\"}}") =~ "1\tfirst\n2\tsecond\n3\tthird"
+    assert setup.run("read_file", "{{\"path\":\"src/one.ghul\",\"first\":\"2\",\"count\":1}}") =~
+        "2\tsecond\n(cut: the file has 3 lines. To go on, read from line 3)"
+    assert refused(() => setup.run("read_file", "{{\"path\":\"src/one.ghul\",\"first\":4}}")).contains("only 3 lines")
+    assert refused(() => setup.run("read_file", "{{}}")).contains("path is missing")
+    assert refused(() => setup.run("read_file", "{{\"path\":7}}")).contains("has to be text")
+    assert refused(() => setup.run("read_file", "{{\"path\":\"src/one.ghul\",\"first\":1.5}}")).contains("whole number")
+si
+
+@test()
+long_files_are_cut() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    place.put("project/long.txt", 1::1000 |> map(i => "line {i}\n") |> string())
+    place.put("project/wide.txt", repeat('x', 40_000) |> string())
+
+    assert setup.run("read_file", "{{\"path\":\"long.txt\"}}").ends_with("400\tline 400\n(cut: the file has 1000 lines. To go on, read from line 401)")
+    assert refused(() => setup.run("read_file", "{{\"path\":\"wide.txt\"}}")).contains("too long")
+si
+
+@test()
+searches_text() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    place.put("project/out/one.ghul", "second\n")
+    place.put("project/src/.git/config", "second\n")
+
+    assert setup.run("search", "{{\"text\":\"sec\"}}") =~ "src/one.ghul:2: second"
+    assert setup.run("search", "{{\"text\":\"secret\"}}") =~ "nothing has that text"
+    assert setup.run("search", "{{\"text\":\"note\",\"path\":\"{place.root}/notes\"}}") =~ "{place.root}/notes/note.txt:1: a note"
+    refused(() => setup.run("search", "{{\"text\":\"secret\",\"path\":\"{place.root}/other\"}}"))
+
+    place.put("project/many.txt", repeat("again\n", 60) |> string())
+    assert setup.run("search", "{{\"text\":\"again\"}}").ends_with("(cut: there are more than 50. Search a smaller folder)")
+si
+
+@test()
+edits_text_that_occurs_once() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    assert setup.edit("second", "2nd\nextra") =~ "done. The file now has:\n1\tfirst\n2\t2nd\n3\textra\n4\tthird"
+    assert place.get("project/src/one.ghul") =~ "first\n2nd\nextra\nthird\n"
+    assert setup.record.changes[0].lines |> map(l => "{l.number}{if l.is_added then "+" else "-" fi}{l.text}") |> join() =~
+        "2-second, 2+2nd, 3+extra"
+    assert refused(() => setup.edit("ir", "x")).contains("more than once, at lines 1 and 4")
+    assert refused(() => setup.edit("fourth", "x")).contains("isn't in src/one.ghul")
+    assert refused(() => setup.edit("", "x")).contains("empty")
+    assert refused(() => setup.edit("third", "third")).contains("the same")
+si
+
+@test()
+a_near_miss_gives_the_lines_as_they_are() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    place.put("project/src/one.ghul", "a() is\n    b()\n    c()\nsi\n")
+
+    assert refused(() => setup.edit("  b()\n  c()", "x")) =~ "old_text isn't in src/one.ghul with those spaces. Lines 2 to 3 are:\n    b()\n    c()"
+si
+
+@test()
+line_ends_and_marks_stay() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    place.put("project/src/one.ghul", "first\r\nsecond\r\nthird\r\n")
+    IO.File.write_all_bytes("{place.project}/src/one.ghul",
+        [0xEFub, 0xBBub, 0xBFub] ++ text_bytes("first\r\nsecond\r\nthird\r\n") |> ARRAY())
+    setup.edit("first\nsecond", "1\n2")
+    assert IO.File.read_all_bytes("{place.project}/src/one.ghul") |> list() =~
+        ([0xEFub, 0xBBub, 0xBFub] ++ text_bytes("1\r\n2\r\nthird\r\n") |> list())
+si
+
+@test()
+only_text_is_edited() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    IO.File.write_all_bytes("{place.project}/src/one.ghul", [0x66ub, 0xFFub, 0x66ub] |> ARRAY())
+    assert refused(() => setup.edit("f", "x")).contains("isn't text")
+si
+
+@test()
+undo_puts_back_the_last_turn() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    setup.sources.begin_turn()
+    setup.edit("first", "1st")
+    setup.sources.begin_turn()
+    setup.edit("second", "2nd")
+    setup.edit("2nd", "two")
+    setup.run("create_file", "{{\"path\":\"src/new.ghul\",\"text\":\"new\"}}")
+
+    assert setup.sources.undo() |> join() =~ "src/new.ghul: put back, src/one.ghul: put back"
+    assert place.get("project/src/one.ghul") =~ "1st\nsecond\nthird\n"
+    assert !IO.File.exists("{place.project}/src/new.ghul")
+
+    setup.sources.undo()
+    assert place.get("project/src/one.ghul") =~ "first\nsecond\nthird\n"
+    assert setup.sources.undo().count == 0
+si
+
+@test()
+undo_leaves_what_someone_else_changed() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    setup.edit("first", "1st")
+    setup.edit("second", "2nd")
+    place.put("project/src/one.ghul", "mine")
+
+    assert setup.sources.undo() |> join() =~ "src/one.ghul: not put back, because it was changed since then"
+    assert place.get("project/src/one.ghul") =~ "mine"
+si
