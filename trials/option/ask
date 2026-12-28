@@ -1,0 +1,1 @@
+Add an option --lcm. With it, the program prints the least common multiple of the two numbers, and not the greatest common divisor. If the program gets something wrong, such as only one number, it should print `usage: gcd [--lcm] <a> <b>` and end with exit status 2.

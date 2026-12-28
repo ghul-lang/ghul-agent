@@ -1,0 +1,7 @@
+use default
+
+entry(args: string[]) is
+    for a in args do
+        write_line(CLOCK(parse[int](a)!).text)
+    od
+si

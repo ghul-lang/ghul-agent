@@ -1,0 +1,21 @@
+use default
+
+read_shape(words: string[]) -> Shape? is
+    let sizes = words |> skip(1) |> map(w => parse[double](w) ?? 0.0) |> list()
+
+    if words.count == 2 /\ words[0] =~ "circle" then
+        return Shape.CIRCLE(sizes[0])
+    elif words.count == 3 /\ words[0] =~ "rectangle" then
+        return Shape.RECTANGLE(sizes[0], sizes[1])
+    fi
+
+    return null
+si
+
+entry(args: string[]) is
+    if let shape = read_shape(args) then
+        write_line("{describe(shape)}: {area(shape):F2}")
+    else
+        write_line("that isn't a shape")
+    fi
+si

@@ -1,0 +1,19 @@
+use default
+
+longest(words: string[]) -> string is
+    let result = ""
+
+    for w in words do
+        if w.length > result.count then
+            result = w
+        fi
+    od
+
+    return result
+si
+
+entry(args: string[]) is
+    let word = longest(args)
+
+    write_line(word + ": " + word.length)
+si

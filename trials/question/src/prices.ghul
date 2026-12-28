@@ -1,0 +1,10 @@
+use default
+
+// The part of the price that is taken off, in percent.
+_reduction(count: int) -> int =>
+    if count >= 100 then 20
+    elif count >= 10 then 5
+    else 0
+    fi
+
+reduced(count: int, price: int) -> int => count * price * (100 - _reduction(count)) / 100

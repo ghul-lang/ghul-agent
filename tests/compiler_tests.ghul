@@ -1,0 +1,218 @@
+use default
+use Agent.PROBLEM
+use Agent.LINE
+use Agent.ToolException
+use Concurrency.Future
+use Json.Value
+
+// An analyzer that remembers what it was sent. It reports an error for each line that has `wrong` in it, one file in each reply.
+class PRETEND_ANALYZER: Agent.Analyzer is
+    files: MAP[string, string]
+    requests: LIST[Value]
+    session: int public
+
+    // What it replies to anything but an edit or a compile.
+    reply: string public
+
+    _known: MAP[string, string]
+    _waiting: LIST[string]
+
+    init() is
+        files = MAP[string, string]()
+        requests = LIST[Value]()
+        reply = "{{}}"
+        _known = MAP[string, string]()
+        _waiting = LIST[string]()
+    si
+
+    start_again() is
+        session = session + 1
+        _known.clear()
+        _waiting.clear()
+    si
+
+    commands: string => requests |> map(r => Json.as_string(Json.get(r, "command") ?? Json.of("")) ?? "") |> join(" ")
+
+    sources() -> Future[Agent.SOURCE[]] =>
+        Future.from_result(files |> map(f => Agent.SOURCE(f.key, "/p/{f.key}", f.value)) |> list())
+
+    ask(request: string) -> Future[string] is
+        let value = Json.parse(request)
+        let command = Json.as_string(Json.get(value, "command") ?? Json.of("")) ?? ""
+
+        requests.add(value)
+
+        if command =~ "edit" then
+            for f in Json.as_array(Json.get(value, "files")!)! do
+                let path = Json.as_string(Json.get(f, "path")!)!
+
+                _known[path] = Json.as_string(Json.get(f, "source")!)!
+                _waiting.add(path)
+            od
+        elif command !~ "compile" then
+            return Future.from_result(reply)
+        fi
+
+        return Future.from_result(_diagnostics())
+    si
+
+    _diagnostics() -> string is
+        let path = _waiting[0]
+
+        _waiting.remove_at(0)
+
+        let lines = _known[path].split('\n')
+        let problems =
+            0..lines.count
+                |> filter(i => lines[i].contains("wrong"))
+                |> map(i => "{{\"path\":\"{path}\",\"start_line\":{i + 1},\"start_column\":1,\"end_line\":{i + 1},\"end_column\":2,\"severity\":1,\"message\":\"found 'val'\"}}")
+                |> join(",")
+
+        return "{{\"kind\":\"diagnostics\",\"checked_paths\":[\"{path}\"],\"diagnostics\":[{problems}],\"compile_needed\":{if _waiting.count > 0 then "true" else "false" fi}}}"
+    si
+si
+
+check(compiler: Agent.COMPILER) -> string => Agent.CHECK.report(compiler.check().result)
+
+@test()
+only_sends_what_changed() is
+    let analyzer = PRETEND_ANALYZER()
+    let compiler = Agent.COMPILER(analyzer)
+
+    analyzer.files["a.ghul"] = "one\nwrong"
+    analyzer.files["b.ghul"] = "two"
+
+    assert check(compiler).contains("1 error:\na.ghul:2: error: found 'val'\n    wrong\nHint:")
+    assert analyzer.commands =~ "edit compile"
+
+    check(compiler)
+    assert analyzer.commands =~ "edit compile"
+
+    analyzer.files["a.ghul"] = "one"
+    assert check(compiler) =~ "The compiler doesn't report any errors."
+    assert Json.as_array(Json.get(analyzer.requests[2], "files")!)!.count == 1
+si
+
+@test()
+a_file_that_is_gone_is_empty() is
+    let analyzer = PRETEND_ANALYZER()
+    let compiler = Agent.COMPILER(analyzer)
+
+    analyzer.files["a.ghul"] = "wrong"
+    analyzer.files["b.ghul"] = "two"
+    check(compiler)
+    analyzer.files.remove("a.ghul")
+
+    assert check(compiler) =~ "The compiler doesn't report any errors."
+    assert Json.write(analyzer.requests[2]).contains("\"source\":\"\"")
+si
+
+@test()
+a_new_session_gets_everything() is
+    let analyzer = PRETEND_ANALYZER()
+    let compiler = Agent.COMPILER(analyzer)
+
+    analyzer.files["a.ghul"] = "wrong"
+    check(compiler)
+    analyzer.start_again()
+
+    assert check(compiler).contains("1 error:")
+    assert analyzer.commands =~ "edit edit"
+si
+
+@test()
+finds_a_name_in_a_line() is
+    let analyzer = PRETEND_ANALYZER()
+    let compiler = Agent.COMPILER(analyzer)
+
+    analyzer.files["a.ghul"] = "let counts = count + 1"
+    analyzer.reply = "{{\"locations\":[{{\"file\":\"/p/a.ghul\",\"start_line\":1}},{{\"file\":\"/library.ghul\",\"start_line\":7}}]}}"
+
+    let found = compiler.references("a.ghul", 1, "count").result
+
+    assert found.count == 1 /\ found[0].text =~ "let counts = count + 1"
+    assert Json.write(analyzer.requests[1]).contains("14")
+    assert refused(() => compiler.references("a.ghul", 1, "coun").result.count.to_string()).contains("doesn't have the name coun")
+    assert refused(() => compiler.references("a.ghul", 9, "count").result.count.to_string()).contains("doesn't have a line 9")
+    assert refused(() => compiler.references("c.ghul", 1, "count").result.count.to_string()).contains("isn't a source file")
+si
+
+@test()
+the_nearest_name_is_first() is
+    let analyzer = PRETEND_ANALYZER()
+    let compiler = Agent.COMPILER(analyzer)
+    let symbol = (text: string) => "{{\"search_description\":\"{text}\",\"qualifier\":\"Q\",\"name_line\":3}}"
+
+    analyzer.files["a.ghul"] = "x"
+    analyzer.reply =
+        "{{\"files\":[{{\"path\":\"/library.ghul\",\"symbols\":[{symbol("take_while(n: int)")},{symbol("TAKE")},{symbol("take(n: int)")},{symbol("f(take: int)")}]}},"
+        "{{\"path\":\"/p/a.ghul\",\"symbols\":[{symbol("take(s: string)")}]}}]}}"
+
+    assert Agent.FIND_SYMBOL(compiler).run(Agent.ARGUMENTS(Json.parse("{{\"name\":\"take\"}}"))).result =~
+        "take(s: string), in Q (a.ghul:3)\ntake(n: int), in Q (a library)\nTAKE, in Q (a library)\ntake_while(n: int), in Q (a library)"
+si
+
+@test()
+many_problems_are_cut() is
+    let report = Agent.CHECK.report(1::25 |> map(i => PROBLEM(LINE("a.ghul", i, "x"), true, "bad")) |> list())
+
+    assert report.contains("a.ghul:20:") /\ !report.contains("a.ghul:21:")
+    assert report.contains("there are 5 more")
+si
+
+@test()
+a_hint_fits_the_message_and_the_line() is
+    let problem = (message: string, line: string) => [PROBLEM(LINE("a.ghul", 1, line), true, message)]
+
+    assert Agent.HINTS.find(problem("operator 'string' '+' 'string' not found", "a + b")).count == 1
+    assert Agent.HINTS.find(problem("expected an expression but found end of input", "a++"))[0].contains("a = a + 1")
+    assert Agent.HINTS.find(problem("expected an expression but found end of input", "a =")).count == 0
+si
+
+class PRETEND_RUNNER(report: string?, result: Agent.RUN): Agent.Runner is
+    _report
+    _result
+    arguments: string[]
+
+    limits: string => "No network."
+    build() -> Future[string?] => Future.from_result[string?](_report)
+
+    run(arguments: string[], input: string) -> Future[Agent.RUN] is
+        self.arguments = arguments
+        return Future.from_result(_result)
+    si
+si
+
+@test()
+runs_a_program_that_compiles() is
+    let run = (runner: PRETEND_RUNNER) => Agent.RUN_PROGRAM(runner).run(Agent.ARGUMENTS(Json.parse("{{\"arguments\":\"a  b\"}}"))).result
+    let good = PRETEND_RUNNER(null, Agent.RUN("out", "bad", 3, false))
+
+    assert run(good) =~ "The program wrote:\nout\nIt wrote to standard error:\nbad\nIts exit status is 3."
+    assert good.arguments.count == 2
+    assert run(PRETEND_RUNNER(null, Agent.RUN("", "", -1, true))) =~ "The program didn't write anything.\nIt was terminated, because it took too long."
+    assert refused(() => run(PRETEND_RUNNER("oh no", Agent.RUN("", "", 0, false)))).contains("oh no")
+si
+
+@test()
+reads_a_part_of_the_reference() is
+    let reference = Agent.READ_REFERENCE("# all\nintro\n## loops\nfor and while\n```\n# not a heading\n```\n## unions\ncases, not loops\n")
+
+    assert reference.find("Loops").starts_with("## loops\nfor and while")
+    assert reference.find("loops").contains("# not a heading")
+    assert reference.find("while").starts_with("## loops")
+    assert reference.find("s").contains("These parts have it too:\n- unions: cases, not loops")
+    assert reference.find("zebra") =~ "The reference doesn't have zebra. The headings are:\nall\nloops\nunions"
+si
+
+@test()
+finds_strings_compared_by_reference() is
+    let analyzer = PRETEND_ANALYZER()
+    let compiler = Agent.COMPILER(analyzer)
+
+    analyzer.files["a.ghul"] = "if a == \"b\" then\nif a =~ \"b\" /\\ n == 1 then\nif \"b\" != a then"
+
+    let result = Agent.CHECK(compiler).run(Agent.ARGUMENTS(Json.object())).result
+
+    assert result.contains("a.ghul:1: if a == ") /\ result.contains("a.ghul:3: ") /\ !result.contains("a.ghul:2: ")
+si

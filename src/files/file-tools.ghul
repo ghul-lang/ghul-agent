@@ -2,13 +2,17 @@ namespace Agent is
     use default
     use Concurrency.Future
 
-    /// The tools for files: `list_files`, `read_file`, `search`, `edit_file` and `create_file`.
+    /// The tools for files: `list_files`, `read_file`, `search`, `edit_file`, `create_file` and `delete_file`.
     class FILE_TOOLS is
         /// All of them.
         ///
         /// - sources: the files that they use
-        all(sources: SOURCE_FILES) -> Tool[] static =>
-            [LIST_FILES(sources), READ_FILE(sources), SEARCH(sources), EDIT_FILE(sources), CREATE_FILE(sources)]
+        /// - compiler: checks the project after each change to a source file. It can be null
+        all(sources: SOURCE_FILES, compiler: COMPILER?) -> Tool[] static =>
+            [LIST_FILES(sources), READ_FILE(sources), SEARCH(sources), EDIT_FILE(sources, compiler), CREATE_FILE(sources, compiler), DELETE_FILE(sources, compiler)]
+
+        /// All of them, without a compiler.
+        all(sources: SOURCE_FILES) -> Tool[] static => all(sources, null)
 
         init() is si
     si
@@ -121,7 +125,7 @@ namespace Agent is
         MOST_FILES: int static => 2_000
         MOST_CHARACTERS: int static => 200
 
-        // Folders that programs write their results in.
+        // Folders for build output.
         _OUTPUT: string[] static => ["out", "bin", "obj", "node_modules"]
 
         _sources
@@ -220,8 +224,9 @@ namespace Agent is
         si
     si
 
-    class EDIT_FILE(sources: SOURCE_FILES): Tool is
+    class EDIT_FILE(sources: SOURCE_FILES, compiler: COMPILER?): Tool is
         _sources
+        _compiler
 
         name: string => "edit_file"
         description: string =>
@@ -230,7 +235,7 @@ namespace Agent is
             "Change as little as you can."
         parameters: PARAMETER[] => [
             PARAMETER.text("path", "The file."),
-            PARAMETER.text("old_text", "The text to replace."),
+            PARAMETER.text("old_text", "The text to replace. It can only be empty if the file is."),
             PARAMETER.text("new_text", "What to put there. If it's empty, the old text is deleted.")
         ]
 
@@ -246,7 +251,8 @@ namespace Agent is
             let old = adapt(arguments.text("old_text"))
             let new_text = adapt(arguments.text("new_text"))
 
-            if old =~ "" then
+            // Otherwise nothing could put text in an empty file.
+            if old =~ "" /\ content !~ "" then
                 throw ToolException("old_text is empty. To make a new file, use create_file")
             fi
 
@@ -260,7 +266,7 @@ namespace Agent is
                 throw ToolException(_near(path, content, old))
             fi
 
-            let second = content.index_of(old, at + 1)
+            let second = if old =~ "" then -1 else content.index_of(old, at + 1) fi
 
             if second >= 0 then
                 throw ToolException(
@@ -276,7 +282,7 @@ namespace Agent is
             let first = _line_at(content, at)
             let count = new_text.split('\n').count
 
-            return Future.from_result("done. The file now has:\n{_LINES.numbered(_LINES.of(result), first - 2, count + 4)}")
+            return "done. The file now has:\n{_LINES.numbered(_LINES.of(result), first - 2, count + 4)}{await CHECK.after(path, _compiler)}"
         si
 
         _line_at(content: string, index: int) -> int => (content.substring(0, index) |> count(c => c == '\n')) + 1
@@ -298,10 +304,11 @@ namespace Agent is
         si
     si
 
-    class CREATE_FILE(sources: SOURCE_FILES): Tool is
+    class CREATE_FILE(sources: SOURCE_FILES, compiler: COMPILER?): Tool is
         MOST_CHARACTERS: int static => 64_000
 
         _sources
+        _compiler
 
         name: string => "create_file"
         description: string => "Makes a new file, and the folders that it needs. It can't replace a file: to change one, use edit_file."
@@ -320,7 +327,24 @@ namespace Agent is
 
             _sources.create(path, text)
 
-            return Future.from_result("done")
+            return "done{await CHECK.after(path, _compiler)}"
+        si
+    si
+
+    class DELETE_FILE(sources: SOURCE_FILES, compiler: COMPILER?): Tool is
+        _sources
+        _compiler
+
+        name: string => "delete_file"
+        description: string => "Deletes a file that you made with create_file. You can't delete any other file."
+        parameters: PARAMETER[] => [PARAMETER.text("path", "The file, as you named it when you made it.")]
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            let path = arguments.text("path")
+
+            _sources.delete(path)
+
+            return "done{await CHECK.after(path, _compiler)}"
         si
     si
 si

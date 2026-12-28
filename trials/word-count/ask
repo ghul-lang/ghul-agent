@@ -1,0 +1,1 @@
+Make the program count the words that it reads from standard input. It should print each word and how often it occurs, like `the: 3`, one on each line, in alphabetical order. A word in capitals is the same word as in small letters, and is printed in small letters.

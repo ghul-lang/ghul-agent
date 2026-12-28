@@ -1,0 +1,10 @@
+use default
+
+// A time of day, in minutes since midnight.
+class CLOCK(minutes: int) is
+    _minutes
+
+    hours: int => _minutes / 60
+
+    text: string => "{hours}:{_minutes % 60}"
+si

@@ -52,9 +52,9 @@ si
 
 /// The files on Linux.
 ///
-/// `FOLDERS` decides which paths are allowed, after all the links in them are followed. Then every file is opened from the folder in
-/// the list that it's in, with `openat2`, and Linux itself refuses a way there that has a link in it or leaves that folder. So it
-/// doesn't matter if another program changes the folders in between.
+/// `FOLDERS` decides which paths are allowed, after symbolic links are resolved. Then every file is opened from the folder in
+/// the list that it's in, with `openat2`, and the kernel rejects a path that has a symbolic link in it or leaves that folder. So there
+/// is no race (TOCTOU) with another program that changes the folders in between.
 class LINUX_FILES: Agent.Files is
     // The numbers here are the same for Linux on x86-64 and on Arm.
     OPENAT2: long static => 437L
@@ -66,7 +66,7 @@ class LINUX_FILES: Agent.Files is
     CLOSE_ON_EXEC: long static => 0x80000L
     PATH_ONLY: long static => 0x200000L
 
-    // Don't follow links of any kind, and don't leave the folder.
+    // RESOLVE_NO_SYMLINKS, RESOLVE_NO_MAGICLINKS and RESOLVE_BENEATH.
     RESOLVE: int static => 2 | 4 | 8
 
     NOT_FOUND: int static => 2
@@ -104,10 +104,10 @@ class LINUX_FILES: Agent.Files is
         od
     si
 
-    /// The project's folder, as an absolute path without links.
+    /// The project's folder, as an absolute path without symbolic links.
     project: string => _folders.project
 
-    /// The folders that can be written, as absolute paths without links.
+    /// The folders that can be written, as absolute paths without symbolic links.
     writable: string[] => _folders.writable
 
     list(path: string) -> Agent.ENTRY[] is
@@ -136,7 +136,7 @@ class LINUX_FILES: Agent.Files is
     si
 
     read(path: string) -> ubyte[] is
-        // Without NO_WAIT, opening a pipe can wait forever.
+        // Without O_NONBLOCK, opening a FIFO can block forever.
         let file = use _open(_folders.to_read(_follow(path)), NO_WAIT, path)
         let size = _regular(file, path).size
 
@@ -167,14 +167,13 @@ class LINUX_FILES: Agent.Files is
         let folder = use _open(_parent(place), PATH_ONLY, path)
         let name = place.names[place.names.count - 1]
 
-        // This checks that it's a file, and not a link that was put there a moment ago.
+        // This checks that it's a file, and not a symbolic link that replaced it a moment ago.
         let file = use _open_from(folder, name, PATH_ONLY, 0, path)
         let mode = _regular(file, path).mode
 
         _done(_can_access(folder.number, name, 2, 0), path)
 
-        // The file is replaced and not written into, so it's never half written. If it has a second name outside the folder,
-        // what is there stays as it was.
+        // The file is replaced atomically with a rename. If it has a hard link outside the folder, that one isn't changed.
         let copy = _write_copy(folder, name, bytes, mode, path)
 
         _move(folder, copy, name, 0`u, path)
@@ -223,7 +222,7 @@ class LINUX_FILES: Agent.Files is
         return result
     si
 
-    // The absolute path without links. The end of it doesn't have to exist.
+    // The absolute path without symbolic links. The end of it doesn't have to exist.
     _follow(path: string) -> string is
         let missing = LIST[string]()
         let start mut = _folders.absolute(path)

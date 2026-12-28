@@ -1,0 +1,8 @@
+use default
+
+// Someone who buys something.
+class PERSON(name: string public, age: int public) is
+    describe() -> string => "{name} ({age})"
+si
+
+class PRODUCT(name: string public, price: int public)

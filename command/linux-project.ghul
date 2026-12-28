@@ -1,0 +1,357 @@
+use default
+use Agent.ToolException
+use Concurrency.Future
+
+@extern("libc", "mkdtemp", result = "copy")
+_make_temporary_folder(template: ARRAY[ubyte]) -> string?
+
+/// The project's compiler and its program, on Linux. Both run in a sandbox, because the model can change the source and the manifest.
+///
+/// - files: the files that the agent can use
+class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disposable is
+    MANIFEST: string static => "ghul-project.json"
+
+    // Their timeouts, in milliseconds.
+    BUILD_TIME: int static => 180_000
+    RUN_TIME: int static => 10_000
+
+    // The program's memory limit, in bytes.
+    MEMORY: long static => 256_000_000L
+
+    // The output is truncated in the middle to this many characters at each end.
+    MOST_OUTPUT: int static => 4_000
+
+    // The longest reply of the analyzer, in characters.
+    REPLY_LIMIT: int static => 100_000_000
+
+    _files
+
+    // A temporary directory, which is writable inside the sandbox.
+    _work: string
+    _analyzer: Process.Child?
+
+    // The manifest that the analyzer was started for, and its source globs.
+    _manifest: string?
+    _patterns: string[]
+
+    // The number of requests, and whether the last one still waits for its reply.
+    _asked: int
+    _is_waiting: bool
+
+    session: int
+
+    limits: string =>
+        "The program doesn't have a network, and can only read files in the project. It can only write files in the folder that the "
+        "environment variable TMPDIR names. It is terminated after {RUN_TIME / 1000} seconds."
+
+    init(..) is
+        let template = "{IO.Path.get_temp_path().trim_end('/')}/ghul-agent-XXXXXX\u0000"
+        let made = _make_temporary_folder(Text.Encoding.utf8.get_bytes(template))
+
+        if !made? then
+            throw Agent.AgentException("a temporary folder can't be made")
+        fi
+
+        _work = made
+        _patterns = []
+    si
+
+    dispose() is
+        _stop()
+        IO.Directory.delete(_work, true)
+    si
+
+    sources() -> Future[Agent.SOURCE[]] is
+        let manifest = _read(MANIFEST)
+
+        if !_analyzer? \/ _analyzer.exit_code? \/ !(_manifest? /\ _manifest =~ manifest) then
+            _stop()
+            await _start()
+            _manifest = manifest
+            session = session + 1
+        fi
+
+        let result = LIST[Agent.SOURCE]()
+
+        for name in PATTERNS.find(_files, _patterns) do
+            result.add(Agent.SOURCE(name, "{_files.project}/{name}", _read(name)))
+        od
+
+        return result
+    si
+
+    ask(request: string) -> Future[string] is
+        let child = _analyzer!
+
+        _asked = _asked + 1
+        _is_waiting = true
+        Concurrency.detach(_limit(child, _asked))
+
+        let _ = await child.input.send_line(request)
+        let reply: string? mut = null
+
+        // The first line is the analyzer's list of capabilities.
+        do
+            reply = await child.output.receive_line(REPLY_LIMIT) ?? null
+
+            if !reply? \/ (Ghul.Repl.ANALYSIS_MESSAGES.kind_of(reply) ?? "") !~ "listen" then
+                break
+            fi
+        od
+
+        _is_waiting = false
+
+        if !reply? then
+            _stop()
+            throw ToolException("the compiler stopped, or took too long")
+        fi
+
+        return reply
+    si
+
+    // Kills the analyzer if a request times out.
+    _limit(child: Process.Child, request: int) -> Future is
+        await Concurrency.sleep(BUILD_TIME)
+
+        if _is_waiting /\ _asked == request then
+            child.kill_tree()
+        fi
+    si
+
+    build() -> Future[string?] is
+        _read(MANIFEST)
+
+        let folder = "{_files.project}/out"
+
+        IO.Directory.create_directory(folder)
+
+        let result = await _run(_ghul(["build"], [SANDBOX.write(folder)]), "", BUILD_TIME)
+
+        return
+            if result.is_late then
+                "the compiler took too long"
+            elif result.exit_code != 0 then
+                "{result.output}{result.error}".trim()
+            else
+                null
+            fi
+    si
+
+    run(arguments: string[], input: string) -> Future[Agent.RUN] is
+        let name = Json.as_string(Json.get(Json.parse(_read(MANIFEST)), "name") ?? Json.of("")) ?? ""
+        let folder = "{_files.project}/out/native"
+
+        if name =~ "" \/ name.contains('/') \/ !IO.File.exists("{folder}/{name}") then
+            throw ToolException("the project doesn't have a program that can run here. Its manifest needs the kind program and the target native")
+        fi
+
+        let limits = [SANDBOX.read(folder), SANDBOX.memory(MEMORY), SANDBOX.ONE_GROUP, SANDBOX.variable("HOME", _work)]
+
+        return await _run(_sandboxed("{folder}/{name}", arguments, limits), input, RUN_TIME)
+    si
+
+    // A file of the project as text.
+    _read(name: string) -> string => Text.Encoding.utf8.get_string(_files.read(name) |> ARRAY())
+
+    _start() -> Future is
+        let arguments = "{_work}/arguments"
+        let patterns = "{_work}/patterns"
+        let made = await _run(_ghul(["project", "response-file", "--output", arguments, "--source-globs", patterns], []), "", BUILD_TIME)
+        let found = await _run(_ghul(["project", "compiler", "--json"], []), "", BUILD_TIME)
+
+        if made.exit_code != 0 \/ found.exit_code != 0 then
+            throw ToolException("{MANIFEST} can't be used: {"{made.error}{found.error}".trim()}")
+        fi
+
+        let compiler = Json.as_array(Json.parse(found.output))! |> map(v => Json.as_string(v)!) |> LIST()
+
+        _patterns = IO.File.read_all_lines(patterns)
+        compiler.add("--analyse")
+        compiler.add("@{arguments}")
+
+        let command = _sandboxed(compiler[0], compiler |> skip(1) |> list(), _for_compiler)
+
+        _analyzer = _started(await Process.start(command.discarding_error()))
+    si
+
+    _stop() is
+        if let child = _analyzer then
+            child.kill_tree()
+            child.dispose()
+            _analyzer = null
+        fi
+    si
+
+    // What the compiler needs besides what every program gets.
+    _for_compiler: string[] is
+        let home = Ghul.environment()["HOME"] ?? ""
+        let cache = "{Ghul.environment()["XDG_CACHE_HOME"] ?? "{home}/.cache"}/ghul-cli"
+        let result = LIST[string]()
+
+        result.add(SANDBOX.variable("HOME", home))
+        result.add(SANDBOX.read(cache))
+
+        if let place = Ghul.environment()["XDG_CACHE_HOME"] then
+            result.add(SANDBOX.variable("XDG_CACHE_HOME", place))
+        fi
+
+        return result
+    si
+
+    // Runs the `ghul` command. It has no network, so the user has to have built the project once.
+    _ghul(arguments: string[], more: string[]) -> Process.Command is
+        let folders = (Ghul.environment()["PATH"] ?? "").split(':')
+        let found = folders |> filter(f => f !~ "") |> map(f => "{f}/ghul") |> find(p => IO.File.exists(p))
+
+        if !found? then
+            throw ToolException("the ghul command isn't installed")
+        fi
+
+        return _sandboxed(found, arguments, _for_compiler ++ [SANDBOX.read(_real_path(found, 0w) ?? found)] ++ more |> list())
+    si
+
+    _sandboxed(program: string, arguments: string[], more: string[]) -> Process.Command is
+        let limits = LIST[string]()
+
+        limits.add("--sandbox")
+
+        for path in ["/usr", "/lib", "/lib64", "/bin", "/etc/ld.so.cache", "/dev/urandom", "/dev/random", "/dev/zero", "/proc/stat"] do
+            limits.add(SANDBOX.read(path))
+        od
+
+        limits.add(SANDBOX.write("/dev/null"))
+        limits.add(SANDBOX.write(_work))
+        limits.add(SANDBOX.variable("TMPDIR", _work))
+        limits.add(SANDBOX.variable("PATH", "/usr/bin:/bin"))
+        limits.add(SANDBOX.variable("LANG", "C.UTF-8"))
+
+        // The project's directory can be listed, but hidden files can't be read.
+        limits.add(SANDBOX.list(_files.project))
+
+        for entry in _files.list(".") do
+            limits.add(SANDBOX.read("{_files.project}/{entry.name}"))
+        od
+
+        limits.add_range(more)
+        limits.add("--")
+        limits.add(program)
+        limits.add_range(arguments)
+
+        return Process.Command("/proc/self/exe", limits).in_directory(_files.project)
+    si
+
+    _started(result: Ghul.Result[Process.Child, IO.Error]) -> Process.Child static =>
+        if let failed: Ghul.Result.ERROR[Process.Child, IO.Error] = result then
+            throw ToolException("a program didn't start: {failed.error}")
+        else
+            result!
+        fi
+
+    _run(command: Process.Command, input: string, time: int) -> Future[Agent.RUN] is
+        let child = use _started(await Process.start(command))
+        let output = _collect(child.output)
+        let error = _collect(child.error)
+        let sent = _send(child, input)
+        let code = await child.wait(time)
+
+        // A child process can still be running, and hold the pipe open.
+        child.kill_tree()
+        await sent
+
+        return Agent.RUN(await output, await error, code ?? -1, !code?)
+    si
+
+    _send(child: Process.Child, input: string) -> Future is
+        if input !~ "" then
+            // This fails with EPIPE if the program doesn't read its input, which is fine.
+            let _ = await child.input.send(input)
+        fi
+
+        let _ = await child.input.close_sending()
+    si
+
+    // Reads a pipe to the end, and truncates the output in the middle.
+    _collect(from: IO.Receiver) -> Future[string] is
+        let start = LIST[ubyte]()
+        let end = LIST[ubyte]()
+        let left_out mut = 0L
+
+        while let count: Ghul.Result.OK[int, IO.Error] = await from.receive() /\ count.value > 0 do
+            for b in from.input.take(from.input.count) do
+                if start.count < MOST_OUTPUT then start.add(b) else end.add(b) fi
+            od
+
+            if end.count > MOST_OUTPUT then
+                left_out = left_out + long(end.count - MOST_OUTPUT)
+                end.remove_range(0, end.count - MOST_OUTPUT)
+            fi
+        od
+
+        let text = (bytes: LIST[ubyte]) => Text.Encoding.utf8.get_string(bytes.to_array())
+
+        return
+            if left_out > 0L then
+                "{text(start)}\n(cut: {left_out} bytes aren't here)\n{text(end)}"
+            else
+                text(start ++ end |> LIST())
+            fi
+    si
+si
+
+/// Expands a project's source globs.
+class PATTERNS is
+    init() is si
+
+    /// The paths of the files, from the project's folder. Hidden files, and files outside the project, are left out.
+    ///
+    /// - files: the files that the agent can use
+    /// - patterns: paths in which `*` is any name or a part of one, and `**` any number of folders
+    find(files: LINUX_FILES, patterns: string[]) -> string[] static is
+        let result = SET[string]()
+
+        for p in patterns do
+            _find(files, "", p.split('/') |> filter(n => n !~ ".") |> list(), result)
+        od
+
+        return result |> sort() |> list()
+    si
+
+    _find(files: LINUX_FILES, folder: string, parts: string[], found: SET[string]) static is
+        case parts
+        when [] then
+        when ["..", ..rest] then
+        when ["**", ..rest] then
+            _find(files, folder, rest, found)
+
+            for e in files.list(if folder =~ "" then "." else folder fi) do
+                if e.is_folder then
+                    _find(files, "{folder}{e.name}/", parts, found)
+                fi
+            od
+        when [name, ..rest] then
+            for e in files.list(if folder =~ "" then "." else folder fi) do
+                if _fits(e.name, name) then
+                    if rest.count == 0 /\ !e.is_folder then
+                        found.add("{folder}{e.name}")
+                    elif rest.count > 0 /\ e.is_folder then
+                        _find(files, "{folder}{e.name}/", rest, found)
+                    fi
+                fi
+            od
+        esac
+    si
+
+    _fits(name: string, pattern: string) -> bool static is
+        let star = pattern.index_of('*')
+
+        if star < 0 then
+            return name =~ pattern
+        fi
+
+        let rest = pattern.substring(star + 1)
+
+        return
+            name.length >= star /\ name.starts_with(pattern.substring(0, star)) /\
+            (star::name.length |> any(i => _fits(name.substring(i), rest)))
+    si
+si

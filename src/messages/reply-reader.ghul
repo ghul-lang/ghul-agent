@@ -2,14 +2,14 @@ namespace Agent is
     use default
     use Json.Value
 
-    /// Puts a reply together from the events of the Messages format. It keeps every block as it came, also those of a kind that it
+    /// Assembles a reply from the events of a Messages API stream. It keeps every content block as it came, also those of a kind that it
     /// doesn't know, because the service can require them back unchanged. Blocks can overlap: llama-server starts one before the
     /// last one stops.
     class MESSAGES_READER is
         _blocks: MAP[int, Value]
         _order: LIST[int]
 
-        // The arguments of each tool call, which arrive as pieces of JSON.
+        // The arguments of each tool call, which arrive as `input_json_delta` fragments.
         _arguments: MAP[int, Text.StringBuilder]
 
         // The tool calls whose arguments weren't valid JSON.
@@ -88,7 +88,7 @@ namespace Agent is
                 null
             fi
 
-        /// The message in a service's report of an error, or null.
+        /// The message in an API error, or null.
         ///
         /// - report: the JSON object that it sent
         error_text(report: Value) -> string? static =>

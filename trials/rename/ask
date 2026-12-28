@@ -1,0 +1,1 @@
+Rename the class PERSON to CUSTOMER, and its property name to full_name. Do it everywhere. Don't rename anything else.

@@ -1,0 +1,18 @@
+use default
+
+union Shape is
+    CIRCLE(radius: double);
+    RECTANGLE(width: double, height: double);
+si
+
+area(shape: Shape) -> double =>
+    case shape
+    when c: Shape.CIRCLE then pi * c.radius * c.radius
+    when r: Shape.RECTANGLE then r.width * r.height
+    esac
+
+describe(shape: Shape) -> string =>
+    case shape
+    when c: Shape.CIRCLE then "a circle"
+    when r: Shape.RECTANGLE then "a rectangle"
+    esac

@@ -4,7 +4,7 @@ namespace Agent is
         /// A piece of the model's reply.
         write(text: string)
 
-        /// A piece of what the model thinks before it replies.
+        /// A piece of the model's thinking.
         think(text: string)
 
         /// The model called a tool.

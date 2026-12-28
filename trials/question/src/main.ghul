@@ -1,0 +1,5 @@
+use default
+
+for count in [1, 9, 100] do
+    write_line("{count}: {reduced(count, 7)}")
+od

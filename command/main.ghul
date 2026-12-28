@@ -3,16 +3,17 @@ use Agent.Ending
 
 USAGE: string =>
     "usage: ghul-agent [options] [request]\n\n"
-    "Without a request, it asks you for one, again and again.\n\n"
+    "Without a request, it starts a conversation.\n\n"
     "  --project <folder>  the project (the current folder)\n"
     "  --write <folder>    a folder that the agent can change files in. You can repeat this\n"
     "  --read <folder>     another folder that it can read. You can repeat this\n"
-    "  --guide <file>      text for the model to read first. You can repeat this\n"
+    "  --guide <file>      append this file to the system prompt. You can repeat this\n"
+    "  --reference <file>  add a tool that looks things up in this file\n"
     "  --address <url>     the model's service (http://localhost:8181)\n"
     "  --model <name>      the model's name (default)\n"
-    "  --thinking          show what the model thinks\n"
-    "  --thinking-tokens <n>  the most tokens that it can think with before each reply\n\n"
-    "If the service needs a key, set GHUL_AGENT_KEY to it."
+    "  --thinking          show the model's thinking\n"
+    "  --thinking-tokens <n>  the thinking budget for each reply, in tokens\n\n"
+    "If the service needs an API key, set GHUL_AGENT_KEY to it."
 
 /// What the command line says.
 class OPTIONS is
@@ -20,6 +21,7 @@ class OPTIONS is
     writable: LIST[string]
     readable: LIST[string]
     guides: LIST[string]
+    reference: string?
     address: string
     model: string
     shows_thinking: bool
@@ -67,6 +69,7 @@ class OPTIONS is
         when "--write" then writable.add(value)
         when "--read" then readable.add(value)
         when "--guide" then guides.add(value)
+        when "--reference" then reference = value
         when "--address" then address = value
         when "--model" then model = value
         when "--thinking-tokens" then
@@ -127,6 +130,26 @@ undo(agent: Agent.AGENT, sources: Agent.SOURCE_FILES, terminal: TERMINAL) is
     fi
 si
 
+tools(sources: Agent.SOURCE_FILES, project: LINUX_PROJECT?, reference: string?) -> Agent.Tool[] is
+    let result = LIST[Agent.Tool]()
+
+    if project? then
+        let compiler = Agent.COMPILER(project)
+
+        result.add_range(Agent.FILE_TOOLS.all(sources, compiler))
+        result.add_range(Agent.COMPILER_TOOLS.all(compiler))
+        result.add(Agent.RUN_PROGRAM(project))
+    else
+        result.add_range(Agent.FILE_TOOLS.all(sources))
+    fi
+
+    if reference? then
+        result.add(Agent.READ_REFERENCE(reference))
+    fi
+
+    return result
+si
+
 entry(args: string[]) -> Concurrency.Future[int] is
     if args.count == 1 /\ args[0] =~ "--help" then
         write_line(USAGE)
@@ -134,18 +157,32 @@ entry(args: string[]) -> Concurrency.Future[int] is
     fi
 
     try
+        if args.count > 0 /\ args[0] =~ "--sandbox" then
+            SANDBOX.become(args |> skip(1) |> list())
+        fi
+
         let options = OPTIONS(args)
+
         let files = LINUX_FILES(options.project, options.readable, options.writable)
         let has_color = !IO.Std.is_output_redirected /\ !(Ghul.environment()["NO_COLOR"]?)
         let terminal = TERMINAL(has_color, options.shows_thinking)
         let sources = Agent.SOURCE_FILES(files, terminal)
+        let project = use LINUX_PROJECT(files)
+        let can_run = SANDBOX.is_possible
+
+        if !can_run then
+            IO.Std.error.write_line(
+                "ghul-agent: the model can't compile or run the project, because the sandbox isn't supported on this system. "
+                "It needs x86-64, and Linux 6.12 or later with Landlock enabled")
+        fi
+
         let guides = [IO.File.read_all_text(g) for g in options.guides]
         let model = Agent.MESSAGES_MODEL(HTTP_TRANSPORT(options.address, Ghul.environment()["GHUL_AGENT_KEY"]), options.model)
         let agent =
             Agent.AGENT(
                 model,
-                Agent.FILE_TOOLS.all(sources),
-                instructions(files, guides),
+                tools(sources, if can_run then project else null fi, if let r = options.reference then IO.File.read_all_text(r) else null fi),
+                instructions(files, can_run, guides),
                 terminal)
 
         model.thinking_tokens = options.thinking_tokens

@@ -6,4 +6,6 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 ghul test
 (cd ../command && ghul build)
 (cd service && ghul build)
+(cd hostile && ghul build)
+./sandbox.sh
 ./command.sh
