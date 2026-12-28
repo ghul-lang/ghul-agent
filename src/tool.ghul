@@ -41,6 +41,9 @@ namespace Agent is
         /// Some text that the model can leave out.
         optional_text(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, false, false)
 
+        /// A whole number that the model has to give.
+        number(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, true, true)
+
         /// A whole number that the model can leave out.
         optional_number(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, true, false)
 

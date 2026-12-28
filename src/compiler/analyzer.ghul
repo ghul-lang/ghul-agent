@@ -1,0 +1,25 @@
+namespace Agent is
+    use Concurrency.Future
+
+    /// A source file of the project.
+    ///
+    /// - name: the path that the model uses
+    /// - path: the path for the compiler
+    /// - text: what is in it
+    class SOURCE(name: string public, path: string public, text: string public);
+
+    /// The compiler's analyzer for the project, which reads requests and writes replies. Each is a line that
+    /// `Ghul.Repl.ANALYSIS_MESSAGES` makes or reads.
+    ///
+    /// Every method throws a `ToolException` if it can't do what was asked.
+    trait Analyzer open is
+        /// The project's source files as they are now. This starts the analyzer if that is needed.
+        sources() -> Future[SOURCE[]]
+
+        /// A number that changes when the analyzer is started again. A new one doesn't know what an earlier one was sent.
+        session: int
+
+        /// Sends a request, and returns the reply.
+        ask(request: string) -> Future[string]
+    si
+si

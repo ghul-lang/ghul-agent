@@ -7,8 +7,12 @@ namespace Agent is
         /// All of them.
         ///
         /// - sources: the files that they use
-        all(sources: SOURCE_FILES) -> Tool[] static =>
-            [LIST_FILES(sources), READ_FILE(sources), SEARCH(sources), EDIT_FILE(sources), CREATE_FILE(sources)]
+        /// - compiler: checks the project after each change to a source file. It can be null
+        all(sources: SOURCE_FILES, compiler: COMPILER?) -> Tool[] static =>
+            [LIST_FILES(sources), READ_FILE(sources), SEARCH(sources), EDIT_FILE(sources, compiler), CREATE_FILE(sources, compiler)]
+
+        /// All of them, without a compiler.
+        all(sources: SOURCE_FILES) -> Tool[] static => all(sources, null)
 
         init() is si
     si
@@ -220,8 +224,9 @@ namespace Agent is
         si
     si
 
-    class EDIT_FILE(sources: SOURCE_FILES): Tool is
+    class EDIT_FILE(sources: SOURCE_FILES, compiler: COMPILER?): Tool is
         _sources
+        _compiler
 
         name: string => "edit_file"
         description: string =>
@@ -276,7 +281,7 @@ namespace Agent is
             let first = _line_at(content, at)
             let count = new_text.split('\n').count
 
-            return Future.from_result("done. The file now has:\n{_LINES.numbered(_LINES.of(result), first - 2, count + 4)}")
+            return "done. The file now has:\n{_LINES.numbered(_LINES.of(result), first - 2, count + 4)}{await CHECK.after(path, _compiler)}"
         si
 
         _line_at(content: string, index: int) -> int => (content.substring(0, index) |> count(c => c == '\n')) + 1
@@ -298,10 +303,11 @@ namespace Agent is
         si
     si
 
-    class CREATE_FILE(sources: SOURCE_FILES): Tool is
+    class CREATE_FILE(sources: SOURCE_FILES, compiler: COMPILER?): Tool is
         MOST_CHARACTERS: int static => 64_000
 
         _sources
+        _compiler
 
         name: string => "create_file"
         description: string => "Makes a new file, and the folders that it needs. It can't replace a file: to change one, use edit_file."
@@ -320,7 +326,7 @@ namespace Agent is
 
             _sources.create(path, text)
 
-            return Future.from_result("done")
+            return "done{await CHECK.after(path, _compiler)}"
         si
     si
 si

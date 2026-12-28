@@ -1,0 +1,89 @@
+namespace Agent is
+    use default
+    use Concurrency.Future
+
+    /// Reads a part of a long text, such as ghūl's reference.
+    ///
+    /// - text: the text, in Markdown
+    class READ_REFERENCE(text: string): Tool is
+        MOST_CHARACTERS: int static => 8000
+
+        // The parts of the text: each heading, and everything up to the next one.
+        _parts: LIST[(heading: string, text: string)]
+
+        init(..) is
+            _parts = LIST[(heading: string, text: string)]()
+
+            let lines = LIST[string]()
+            let heading mut = ""
+            let is_code mut = false
+
+            for line in text.split('\n') do
+                if line.starts_with("```") then
+                    is_code = !is_code
+                fi
+
+                if !is_code /\ line.starts_with("#") then
+                    _add(heading, lines)
+                    heading = line.trim_start('#').trim()
+                    lines.clear()
+                fi
+
+                lines.add(line)
+            od
+
+            _add(heading, lines)
+        si
+
+        name: string => "read_reference"
+        description: string => "Reads a part of the reference for ghūl. Use it if you don't know how to write something."
+        parameters: PARAMETER[] => [PARAMETER.text("topic", "What to look for: a heading, or a word such as `yield`.")]
+
+        run(arguments: ARGUMENTS) -> Future[string] => Future.from_result(find(arguments.text("topic").trim()))
+
+        /// The part about a topic, or a list of headings.
+        find(topic: string) -> string is
+            let wanted = topic.to_lower()
+            let has = (whole: string) => whole.to_lower().contains(wanted)
+
+            if wanted =~ "" then
+                return "The headings are:\n{_headings(_parts)}"
+            fi
+
+            if let exact = _parts |> find(p => p.heading.to_lower() =~ wanted) then
+                return _cut(exact.text)
+            fi
+
+            let found = _parts |> filter(p => has(p.heading)) |> LIST()
+            let others = _parts |> filter(p => !has(p.heading) /\ has(p.text)) |> LIST()
+
+            if found.count == 0 /\ others.count == 1 then
+                return _cut(others[0].text)
+            elif found.count == 0 /\ others.count == 0 then
+                return "The reference doesn't have {topic}. The headings are:\n{_headings(_parts)}"
+            elif found.count == 0 then
+                return "These parts have {topic} in them. Ask for one by its heading:\n{_headings(others)}"
+            fi
+
+            let rest = found ++ others |> skip(1) |> LIST()
+
+            return
+                if rest.count == 0 then
+                    _cut(found[0].text)
+                else
+                    "{_cut(found[0].text)}\n\nThese parts have it too:\n{_headings(rest)}"
+                fi
+        si
+
+        _add(heading: string, lines: LIST[string]) is
+            if lines.count > 0 then
+                _parts.add((heading = heading, text = lines |> join("\n")))
+            fi
+        si
+
+        _headings(parts: LIST[(heading: string, text: string)]) -> string =>
+            parts |> map(p => p.heading) |> filter(h => h !~ "") |> take(60) |> join("\n")
+
+        _cut(part: string) -> string => if part.length > MOST_CHARACTERS then "{part.substring(0, MOST_CHARACTERS)}\n(cut)" else part fi
+    si
+si

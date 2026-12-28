@@ -1,0 +1,22 @@
+namespace Agent is
+    use default
+
+    /// Advice for mistakes that a model makes when it doesn't know ghūl well.
+    class HINTS is
+        // The most that are given at once.
+        MOST: int static => 3
+
+        // Each has some texts and the advice. It fits if the compiler's message, or the line, has one of the texts.
+        _all: (texts: string[], advice: string)[] static => []
+
+        init() is si
+
+        /// The advice for some problems.
+        find(problems: PROBLEM[]) -> string[] static =>
+            _all
+                |> filter(h => problems |> any(p => h.texts |> any(t => p.message.contains(t) \/ p.place.text.contains(t))))
+                |> map(h => h.advice)
+                |> take(MOST)
+                |> list()
+    si
+si

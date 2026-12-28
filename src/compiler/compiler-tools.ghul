@@ -1,0 +1,194 @@
+namespace Agent is
+    use default
+    use Concurrency.Future
+
+    /// The tools that use the compiler.
+    class COMPILER_TOOLS is
+        /// All of them, except the one that runs programs.
+        all(compiler: COMPILER) -> Tool[] static => [CHECK(compiler), FIND_SYMBOL(compiler), DESCRIBE(compiler), REFERENCES(compiler)]
+
+        init() is si
+    si
+
+    class CHECK(compiler: COMPILER): Tool is
+        MOST_PROBLEMS: int static => 20
+
+        _compiler
+
+        name: string => "check"
+        description: string => "Compiles the project without running it, and gives the compiler's errors and warnings."
+        parameters: PARAMETER[] => []
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            return report(await _compiler.check())
+        si
+
+        /// What to add to the result of a tool that changed a file.
+        ///
+        /// - path: the file
+        /// - compiler: null if there isn't one
+        after(path: string, compiler: COMPILER?) -> Future[string] static is
+            if !compiler? \/ !path.ends_with(".ghul") then
+                return ""
+            fi
+
+            try
+                return "\n\n{report(await compiler.check())}"
+            catch e: ToolException
+                // The file has changed all the same.
+                return "\n\nThe project can't be checked: {e.message}"
+            yrt
+        si
+
+        /// The problems as text for the model.
+        report(problems: PROBLEM[]) -> string static is
+            if problems.count == 0 then
+                return "The compiler doesn't report any errors."
+            fi
+
+            let result = Text.StringBuilder()
+            let errors = problems |> count(p => p.is_error)
+
+            result.append("The compiler reports {errors} errors and {problems.count - errors} warnings:")
+
+            for p in problems |> take(MOST_PROBLEMS) do
+                result.append("\n{p.place.name}:{p.place.line}: {if p.is_error then "error" else "warning" fi}: {p.message}\n    {p.place.text}")
+            od
+
+            if problems.count > MOST_PROBLEMS then
+                result.append("\n(cut: there are {problems.count - MOST_PROBLEMS} more. Correct these first)")
+            fi
+
+            for hint in HINTS.find(problems) do
+                result.append("\nHint: {hint}")
+            od
+
+            return result.to_string()
+        si
+    si
+
+    class FIND_SYMBOL(compiler: COMPILER): Tool is
+        MOST: int static => 30
+
+        _compiler
+
+        name: string => "find_symbol"
+        description: string =>
+            "Finds types, functions, methods and properties by name, in the project and in ghūl's library. Use it to see whether "
+            "something exists, and what its parameters are."
+        parameters: PARAMETER[] => [PARAMETER.text("name", "The name, or a part of it.")]
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            let name = arguments.text("name").trim()
+
+            if name =~ "" then
+                throw ToolException("the name is empty")
+            fi
+
+            let found = await _compiler.find(name)
+
+            if found.count == 0 then
+                return "nothing has a name with {name} in it"
+            fi
+
+            let lines = found |> map(d => _shown(d)) |> LIST()
+            let shown = LIST[string]()
+
+            // A name can be there several times, such as once for each kind of number.
+            for l in lines do
+                if shown.count < MOST /\ !shown.contains(l) then
+                    shown.add(l)
+                fi
+            od
+
+            return
+                if found.count > MOST then
+                    "{shown |> join("\n")}\n(cut: there are more. Use a longer name)"
+                else
+                    shown |> join("\n")
+                fi
+        si
+
+        _shown(found: DECLARATION) -> string is
+            let owner = if found.owner =~ "" then "" else ", in {found.owner}" fi
+            let place = if found.place.name =~ "" then "a library" else "{found.place.name}:{found.place.line}" fi
+
+            return "{found.declaration}{owner} ({place})"
+        si
+    si
+
+    class DESCRIBE(compiler: COMPILER): Tool is
+        _compiler
+
+        name: string => "describe"
+        description: string => "Gives the type and the documentation of a name that is used in the project."
+        parameters: PARAMETER[] => _PLACE.parameters
+
+        run(arguments: ARGUMENTS) -> Future[string] =>
+            _compiler.describe(arguments.text("path"), arguments.number("line") ?? 0, arguments.text("name"))
+    si
+
+    class REFERENCES(compiler: COMPILER): Tool is
+        MOST: int static => 50
+
+        _compiler
+
+        name: string => "references"
+        description: string => "Finds every line of the project that uses the same thing as a name in a line. Use it before you rename something."
+        parameters: PARAMETER[] => _PLACE.parameters
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            let found = await _compiler.references(arguments.text("path"), arguments.number("line") ?? 0, arguments.text("name"))
+            let lines = found |> take(MOST) |> map(l => "{l.name}:{l.line}: {l.text}") |> join("\n")
+
+            return
+                if found.count == 0 then
+                    "nothing uses it"
+                elif found.count > MOST then
+                    "{lines}\n(cut: there are {found.count - MOST} more)"
+                else
+                    lines
+                fi
+        si
+    si
+
+    class _PLACE is
+        parameters: PARAMETER[] static => [
+            PARAMETER.text("path", "The file."),
+            PARAMETER.number("line", "The line that has the name, from 1."),
+            PARAMETER.text("name", "The name.")
+        ]
+
+        init() is si
+    si
+
+    /// Runs the project's program.
+    ///
+    /// - runner: how
+    class RUN_PROGRAM(runner: Runner): Tool is
+        _runner
+
+        name: string => "run"
+        description: string =>
+            "Compiles the project, runs its program, and gives what it writes. Use it to see whether the program does what the user "
+            "asked for. {_runner.limits}"
+        parameters: PARAMETER[] => [
+            PARAMETER.optional_text("arguments", "The program's arguments, with spaces between them."),
+            PARAMETER.optional_text("input", "What the program can read from standard input.")
+        ]
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            if let report = await _runner.build() then
+                throw ToolException("the project doesn't compile, so the program didn't run:\n{report}")
+            fi
+
+            let words = (arguments.optional_text("arguments") ?? "").split(' ') |> filter(w => w !~ "") |> list()
+            let result = await _runner.run(words, arguments.optional_text("input") ?? "")
+            let end = if result.is_late then "It was terminated, because it took too long." else "Its exit status is {result.exit_code}." fi
+            let output = if result.output =~ "" then "The program didn't write anything." else "The program wrote:\n{result.output}" fi
+            let error = if result.error =~ "" then "" else "\nIt wrote to standard error:\n{result.error}" fi
+
+            return "{output}{error}\n{end}"
+        si
+    si
+si

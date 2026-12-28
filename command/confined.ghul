@@ -96,7 +96,7 @@ class CONFINED is
             throw AgentException("there isn't a program to run")
         fi
 
-        _need_system()
+        need_system()
 
         let ruleset = _checked(_landlock_create(CREATE_RULESET, _numbers([ALL, 3L, 3L]), 24L, 0L), "Landlock")
         let variables = LIST[string]()
@@ -139,8 +139,8 @@ class CONFINED is
         fi
     si
 
-    // Throws an `AgentException` if this can't limit a program here.
-    _need_system() static is
+    /// Throws an `AgentException` if this can't limit a program here.
+    need_system() static is
         let names = repeat(0ub) |> VECTOR(65 * 6) |> ARRAY()
 
         _checked(_system_name(names), "the system's name")

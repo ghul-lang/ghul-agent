@@ -8,6 +8,7 @@ USAGE: string =>
     "  --write <folder>    a folder that the agent can change files in. You can repeat this\n"
     "  --read <folder>     another folder that it can read. You can repeat this\n"
     "  --guide <file>      text for the model to read first. You can repeat this\n"
+    "  --reference <file>  a longer text that the model can look things up in\n"
     "  --address <url>     the model's service (http://localhost:8181)\n"
     "  --model <name>      the model's name (default)\n"
     "  --thinking          show what the model thinks\n"
@@ -20,6 +21,7 @@ class OPTIONS is
     writable: LIST[string]
     readable: LIST[string]
     guides: LIST[string]
+    reference: string?
     address: string
     model: string
     shows_thinking: bool
@@ -67,6 +69,7 @@ class OPTIONS is
         when "--write" then writable.add(value)
         when "--read" then readable.add(value)
         when "--guide" then guides.add(value)
+        when "--reference" then reference = value
         when "--address" then address = value
         when "--model" then model = value
         when "--thinking-tokens" then
@@ -127,6 +130,21 @@ undo(agent: Agent.AGENT, sources: Agent.SOURCE_FILES, terminal: TERMINAL) is
     fi
 si
 
+tools(sources: Agent.SOURCE_FILES, project: LINUX_PROJECT, reference: string?) -> Agent.Tool[] is
+    let compiler = Agent.COMPILER(project)
+    let result = LIST[Agent.Tool]()
+
+    result.add_range(Agent.FILE_TOOLS.all(sources, compiler))
+    result.add_range(Agent.COMPILER_TOOLS.all(compiler))
+    result.add(Agent.RUN_PROGRAM(project))
+
+    if reference? then
+        result.add(Agent.READ_REFERENCE(reference))
+    fi
+
+    return result
+si
+
 entry(args: string[]) -> Concurrency.Future[int] is
     if args.count == 1 /\ args[0] =~ "--help" then
         write_line(USAGE)
@@ -139,16 +157,19 @@ entry(args: string[]) -> Concurrency.Future[int] is
         fi
 
         let options = OPTIONS(args)
+        CONFINED.need_system()
+
         let files = LINUX_FILES(options.project, options.readable, options.writable)
         let has_color = !IO.Std.is_output_redirected /\ !(Ghul.environment()["NO_COLOR"]?)
         let terminal = TERMINAL(has_color, options.shows_thinking)
         let sources = Agent.SOURCE_FILES(files, terminal)
+        let project = use LINUX_PROJECT(files)
         let guides = [IO.File.read_all_text(g) for g in options.guides]
         let model = Agent.MESSAGES_MODEL(HTTP_TRANSPORT(options.address, Ghul.environment()["GHUL_AGENT_KEY"]), options.model)
         let agent =
             Agent.AGENT(
                 model,
-                Agent.FILE_TOOLS.all(sources),
+                tools(sources, project, if let r = options.reference then IO.File.read_all_text(r) else null fi),
                 instructions(files, guides),
                 terminal)
 

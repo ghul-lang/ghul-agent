@@ -1,0 +1,31 @@
+namespace Agent is
+    use Concurrency.Future
+
+    /// What a program did.
+    ///
+    /// - output: what it wrote, which can be cut in the middle
+    /// - error: what it wrote to standard error, which can be cut too
+    /// - exit_code: its exit status
+    /// - is_late: whether it was terminated because it took too long
+    class RUN(output: string public, error: string public, exit_code: int public, is_late: bool public);
+
+    /// Compiles the project and runs its program. The model decides what the program does, so it has to run where it can't do any
+    /// damage.
+    trait Runner open is
+        /// What a program can't do here, for the model. It can be a few sentences.
+        limits: string
+
+        /// Compiles the project, and returns null, or what the compiler reports if that fails.
+        ///
+        /// Throws a `ToolException` if the compiler can't run.
+        build() -> Future[string?]
+
+        /// Runs the program that `build` made.
+        ///
+        /// - arguments: the program's arguments
+        /// - input: its standard input
+        ///
+        /// Throws a `ToolException` if it can't run.
+        run(arguments: string[], input: string) -> Future[RUN]
+    si
+si
