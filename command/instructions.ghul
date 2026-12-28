@@ -1,6 +1,6 @@
 use default
 
-/// What the model is told before the conversation.
+/// The system prompt.
 ///
 /// - files: the files that it can use
 /// - can_run: whether it can compile the project and run its program

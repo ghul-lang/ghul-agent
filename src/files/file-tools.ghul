@@ -125,7 +125,7 @@ namespace Agent is
         MOST_FILES: int static => 2_000
         MOST_CHARACTERS: int static => 200
 
-        // Folders that programs write their results in.
+        // Folders for build output.
         _OUTPUT: string[] static => ["out", "bin", "obj", "node_modules"]
 
         _sources

@@ -14,14 +14,15 @@ namespace Agent is
         FAILED(reason: string);
     si
 
-    /// A coding agent. It sends what you ask to a model, does what the model calls for, and goes on until the model has finished.
+    /// A coding agent. It runs the agent loop: it sends the conversation to a model, runs the tool calls in the reply, and repeats
+    /// until a reply doesn't have any.
     ///
     /// - model: where requests go
     /// - tools: what the model can do
     /// - instructions: what the model is told first
     /// - display: shows what happens
     class AGENT(model: Model, tools: Tool[], instructions: string, display: Display) is
-        // How often the same call can fail in one turn.
+        // How often the same tool call can fail in one turn.
         MOST_FAILURES: int static => 3
 
         _model
@@ -34,25 +35,25 @@ namespace Agent is
         _reply: Reply?
         _is_stopped: bool
 
-        // How often each call has failed in this turn: the tool's name, and its arguments as JSON.
+        // How often each tool call has failed in this turn: the tool's name, and its arguments as JSON.
         _failures: MAP[(tool: string, arguments: string), int]
 
-        /// The most tokens that a reply can have.
+        /// The limit on output tokens for each reply.
         most_tokens: int public
 
-        /// The most requests in one turn.
+        /// The limit on requests in one turn.
         most_requests: int public
 
         /// The number of requests in the last turn.
         requests: int
 
-        /// The number of tokens in the last request.
+        /// The input tokens of the last request.
         input_tokens: long
 
-        /// The number of tokens in the replies of the last turn.
+        /// The output tokens of the last turn.
         output_tokens: long
 
-        /// Whether a turn is going on.
+        /// Whether a turn is running.
         is_busy: bool
 
         init(..) is
@@ -92,7 +93,7 @@ namespace Agent is
             yrt
         si
 
-        /// Stops the turn. The part of a reply that has arrived is dropped, and a tool that is running finishes first.
+        /// Cancels the turn. A partial reply is dropped, and a tool that is running finishes first.
         stop() is
             if is_busy then
                 _is_stopped = true
@@ -121,7 +122,7 @@ namespace Agent is
                 _conversation.add_reply(reply)
 
                 if calls.count > 0 then
-                    // A reply that was cut off can have half a call, so nothing in it runs. Every call needs a result, though.
+                    // A truncated reply can have an incomplete tool call, so none of them run. Every tool call needs a result, though.
                     _conversation.add_results(await _run(calls, reply.reason == StopReason.CALLS))
 
                     if _is_stopped then

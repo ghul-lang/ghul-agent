@@ -1,12 +1,12 @@
 namespace Agent is
     use default
 
-    /// Advice for mistakes that a model makes when it doesn't know ghūl well.
+    /// Hints for common errors in ghūl that a model wrote.
     class HINTS is
         // The most that are given at once.
         MOST: int static => 4
 
-        // Each fits a problem whose message has the first text, in a line that has the second.
+        // Each matches a diagnostic whose message contains the first text, in a line that contains the second.
         _all: (message: string, line: string, advice: string)[] static => [
             ("'chars' not found in 'string'", "",
                 "a string is already a sequence of its characters: `for c in s do ... od`. `s[i]` is one of them, and `s.length` is how many."),

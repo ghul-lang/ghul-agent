@@ -5,20 +5,20 @@ use Concurrency.Future
 @extern("libc", "mkdtemp", result = "copy")
 _make_temporary_folder(template: ARRAY[ubyte]) -> string?
 
-/// The project's compiler and its program, on Linux. Both run with limits, because the model can change the source and the manifest.
+/// The project's compiler and its program, on Linux. Both run in a sandbox, because the model can change the source and the manifest.
 ///
 /// - files: the files that the agent can use
 class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disposable is
     MANIFEST: string static => "ghul-project.json"
 
-    // How long each of them can take, in milliseconds.
+    // Their timeouts, in milliseconds.
     BUILD_TIME: int static => 180_000
     RUN_TIME: int static => 10_000
 
-    // The memory that a program can use, in bytes.
+    // The program's memory limit, in bytes.
     MEMORY: long static => 256_000_000L
 
-    // The characters that are kept from each end of what a program writes.
+    // The output is truncated in the middle to this many characters at each end.
     MOST_OUTPUT: int static => 4_000
 
     // The longest reply of the analyzer, in characters.
@@ -26,11 +26,11 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
 
     _files
 
-    // A folder for temporary files, which the programs can write in too.
+    // A temporary directory, which is writable inside the sandbox.
     _work: string
     _analyzer: Process.Child?
 
-    // The manifest that the analyzer was started for, and the patterns in it for source files.
+    // The manifest that the analyzer was started for, and its source globs.
     _manifest: string?
     _patterns: string[]
 
@@ -90,7 +90,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
         let _ = await child.input.send_line(request)
         let reply: string? mut = null
 
-        // The first line that it writes says what it can do.
+        // The first line is the analyzer's list of capabilities.
         do
             reply = await child.output.receive_line(REPLY_LIMIT) ?? null
 
@@ -109,7 +109,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
         return reply
     si
 
-    // Terminates the analyzer if it still hasn't replied to a request when the time is up.
+    // Kills the analyzer if a request times out.
     _limit(child: Process.Child, request: int) -> Future is
         await Concurrency.sleep(BUILD_TIME)
 
@@ -125,7 +125,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
 
         IO.Directory.create_directory(folder)
 
-        let result = await _run(_ghul(["build"], [CONFINED.write(folder)]), "", BUILD_TIME)
+        let result = await _run(_ghul(["build"], [SANDBOX.write(folder)]), "", BUILD_TIME)
 
         return
             if result.is_late then
@@ -145,9 +145,9 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
             throw ToolException("the project doesn't have a program that can run here. Its manifest needs the kind program and the target native")
         fi
 
-        let limits = [CONFINED.read(folder), CONFINED.memory(MEMORY), CONFINED.ONE_GROUP, CONFINED.variable("HOME", _work)]
+        let limits = [SANDBOX.read(folder), SANDBOX.memory(MEMORY), SANDBOX.ONE_GROUP, SANDBOX.variable("HOME", _work)]
 
-        return await _run(_confined("{folder}/{name}", arguments, limits), input, RUN_TIME)
+        return await _run(_sandboxed("{folder}/{name}", arguments, limits), input, RUN_TIME)
     si
 
     // A file of the project as text.
@@ -169,7 +169,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
         compiler.add("--analyse")
         compiler.add("@{arguments}")
 
-        let command = _confined(compiler[0], compiler |> skip(1) |> list(), _for_compiler)
+        let command = _sandboxed(compiler[0], compiler |> skip(1) |> list(), _for_compiler)
 
         _analyzer = _started(await Process.start(command.discarding_error()))
     si
@@ -188,17 +188,17 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
         let cache = "{Ghul.environment()["XDG_CACHE_HOME"] ?? "{home}/.cache"}/ghul-cli"
         let result = LIST[string]()
 
-        result.add(CONFINED.variable("HOME", home))
-        result.add(CONFINED.read(cache))
+        result.add(SANDBOX.variable("HOME", home))
+        result.add(SANDBOX.read(cache))
 
         if let place = Ghul.environment()["XDG_CACHE_HOME"] then
-            result.add(CONFINED.variable("XDG_CACHE_HOME", place))
+            result.add(SANDBOX.variable("XDG_CACHE_HOME", place))
         fi
 
         return result
     si
 
-    // Runs the `ghul` command. It can't fetch anything, so the user has to have built the project once.
+    // Runs the `ghul` command. It has no network, so the user has to have built the project once.
     _ghul(arguments: string[], more: string[]) -> Process.Command is
         let folders = (Ghul.environment()["PATH"] ?? "").split(':')
         let found = folders |> filter(f => f !~ "") |> map(f => "{f}/ghul") |> find(p => IO.File.exists(p))
@@ -207,29 +207,29 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
             throw ToolException("the ghul command isn't installed")
         fi
 
-        return _confined(found, arguments, _for_compiler ++ [CONFINED.read(_real_path(found, 0w) ?? found)] ++ more |> list())
+        return _sandboxed(found, arguments, _for_compiler ++ [SANDBOX.read(_real_path(found, 0w) ?? found)] ++ more |> list())
     si
 
-    _confined(program: string, arguments: string[], more: string[]) -> Process.Command is
+    _sandboxed(program: string, arguments: string[], more: string[]) -> Process.Command is
         let limits = LIST[string]()
 
-        limits.add("--confined")
+        limits.add("--sandbox")
 
         for path in ["/usr", "/lib", "/lib64", "/bin", "/etc/ld.so.cache", "/dev/urandom", "/dev/random", "/dev/zero", "/proc/stat"] do
-            limits.add(CONFINED.read(path))
+            limits.add(SANDBOX.read(path))
         od
 
-        limits.add(CONFINED.write("/dev/null"))
-        limits.add(CONFINED.write(_work))
-        limits.add(CONFINED.variable("TMPDIR", _work))
-        limits.add(CONFINED.variable("PATH", "/usr/bin:/bin"))
-        limits.add(CONFINED.variable("LANG", "C.UTF-8"))
+        limits.add(SANDBOX.write("/dev/null"))
+        limits.add(SANDBOX.write(_work))
+        limits.add(SANDBOX.variable("TMPDIR", _work))
+        limits.add(SANDBOX.variable("PATH", "/usr/bin:/bin"))
+        limits.add(SANDBOX.variable("LANG", "C.UTF-8"))
 
-        // It can see every name in the project's folder, but only read what isn't hidden.
-        limits.add(CONFINED.list(_files.project))
+        // The project's directory can be listed, but hidden files can't be read.
+        limits.add(SANDBOX.list(_files.project))
 
         for entry in _files.list(".") do
-            limits.add(CONFINED.read("{_files.project}/{entry.name}"))
+            limits.add(SANDBOX.read("{_files.project}/{entry.name}"))
         od
 
         limits.add_range(more)
@@ -254,7 +254,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
         let sent = _send(child, input)
         let code = await child.wait(time)
 
-        // A program that it started can still be running, and keep the output open.
+        // A child process can still be running, and hold the pipe open.
         child.kill_tree()
         await sent
 
@@ -263,14 +263,14 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
 
     _send(child: Process.Child, input: string) -> Future is
         if input !~ "" then
-            // It fails if the program doesn't read it, which is fine.
+            // This fails with EPIPE if the program doesn't read its input, which is fine.
             let _ = await child.input.send(input)
         fi
 
         let _ = await child.input.close_sending()
     si
 
-    // Both ends of what a program writes.
+    // Reads a pipe to the end, and truncates the output in the middle.
     _collect(from: IO.Receiver) -> Future[string] is
         let start = LIST[ubyte]()
         let end = LIST[ubyte]()
@@ -298,7 +298,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
     si
 si
 
-/// Finds the files that a project's patterns match.
+/// Expands a project's source globs.
 class PATTERNS is
     init() is si
 

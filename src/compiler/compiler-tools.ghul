@@ -20,7 +20,7 @@ namespace Agent is
         parameters: PARAMETER[] => []
 
         run(arguments: ARGUMENTS) -> Future[string] is
-            return report(await _compiler.check())
+            return "{report(await _compiler.check())}{await _comparisons(_compiler)}"
         si
 
         /// What to add to the result of a tool that changed a file. It only has the errors: a warning can be about something that was
@@ -34,11 +34,23 @@ namespace Agent is
             fi
 
             try
-                return "\n\n{report(await compiler.check() |> filter(p => p.is_error) |> list())}"
+                return "\n\n{report(await compiler.check() |> filter(p => p.is_error) |> list())}{await _comparisons(compiler)}"
             catch e: ToolException
                 // The file has changed all the same.
                 return "\n\nThe project can't be checked: {e.message}"
             yrt
+        si
+
+        _comparisons(compiler: COMPILER) -> Future[string] static is
+            let found = await compiler.reference_comparisons()
+
+            return
+                if found.count == 0 then
+                    ""
+                else
+                    "\nBut `==` and `!=` compare references, so two equal strings are different. Use `=~` and `!~` here:"
+                    "{found |> take(MOST_PROBLEMS) |> map(l => "\n{l.name}:{l.line}: {l.text}") |> string()}"
+                fi
         si
 
         /// The problems as text for the model.

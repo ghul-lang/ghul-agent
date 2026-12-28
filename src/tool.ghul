@@ -2,13 +2,13 @@ namespace Agent is
     use default
     use Json.Value
 
-    /// What the model gets back from a tool.
+    /// A tool result.
     ///
     /// - text: the result, or what went wrong
     /// - is_error: whether the tool couldn't do what was asked
     class TOOL_RESULT(text: string public, is_error: bool public);
 
-    /// Something that the model can do.
+    /// A tool that the model can call.
     trait Tool open is
         /// The name that the model calls it by.
         name: string
@@ -19,32 +19,32 @@ namespace Agent is
         /// Its arguments.
         parameters: PARAMETER[]
 
-        /// A call in one line, for the user.
+        /// A tool call in one line, for the user.
         summarize(arguments: ARGUMENTS) -> string => arguments.summary(parameters)
 
-        /// Does what the model asked for.
+        /// Runs the tool.
         ///
         /// Throws a `ToolException` if it can't.
         run(arguments: ARGUMENTS) -> Concurrency.Future[string]
     si
 
-    /// An argument of a tool.
+    /// A tool parameter.
     ///
     /// - name: its name
     /// - description: what it is, for the model
     /// - is_number: whether it's a whole number. If not, it's text
     /// - is_required: whether the model has to give it
     class PARAMETER(name: string public, description: string public, is_number: bool public, is_required: bool public) is
-        /// Some text that the model has to give.
+        /// A required string.
         text(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, false, true)
 
-        /// Some text that the model can leave out.
+        /// An optional string.
         optional_text(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, false, false)
 
-        /// A whole number that the model has to give.
+        /// A required integer.
         number(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, true, true)
 
-        /// A whole number that the model can leave out.
+        /// An optional integer.
         optional_number(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, true, false)
 
         /// The JSON Schema for the arguments of a tool.
@@ -69,7 +69,7 @@ namespace Agent is
         si
     si
 
-    /// The arguments of one call.
+    /// The arguments of a tool call.
     ///
     /// - values: a JSON object
     class ARGUMENTS(values: Value) is
@@ -78,7 +78,7 @@ namespace Agent is
 
         _values
 
-        /// The arguments as one line, for the user, in the order of the parameters. Long ones are cut.
+        /// The arguments as one line, for the user, in the order of the parameters. Long ones are truncated.
         summary(parameters: PARAMETER[]) -> string =>
             parameters |> map(p => Json.get(_values, p.name)) |> filter(v => v?) |> map(v => _shown(Json.as_string(v!) ?? Json.write(v!))) |> join(" ")
 

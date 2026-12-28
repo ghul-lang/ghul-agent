@@ -7,5 +7,5 @@ ghul test
 (cd ../command && ghul build)
 (cd service && ghul build)
 (cd hostile && ghul build)
-./confined.sh
+./sandbox.sh
 ./command.sh

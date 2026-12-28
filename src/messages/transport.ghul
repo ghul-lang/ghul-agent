@@ -10,7 +10,7 @@ namespace Agent is
         send(body: string) -> Future[Result[TransportReply, IO.Error]]
     si
 
-    /// The bytes of a reply that is still arriving. Disposing it stops it.
+    /// The body of a streaming reply. Disposing it cancels it.
     trait TransportReply: Ghul.Disposable open is
         /// The HTTP status, which is 200 if the service accepted the request.
         status: int

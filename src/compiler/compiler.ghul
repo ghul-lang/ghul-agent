@@ -12,14 +12,14 @@ namespace Agent is
     /// - text: what is in the line
     class LINE(name: string public, line: int public, text: string public);
 
-    /// Something that the compiler reports.
+    /// A compiler diagnostic.
     ///
     /// - place: the line where it starts
     /// - is_error: whether it's an error. If not, it's a warning
     /// - message: what the compiler says
     class PROBLEM(place: LINE public, is_error: bool public, message: string public);
 
-    /// Something that has a name.
+    /// A symbol's declaration.
     ///
     /// - declaration: its name, with its parameters if it has any
     /// - owner: the type or the namespace that it's in, which can be empty
@@ -32,7 +32,7 @@ namespace Agent is
         owner_name: string => (let path = owner.split('[')[0]; path.substring(path.last_index_of('.') + 1))
     si
 
-    /// What the compiler knows about the project. It always answers about the files as they are now.
+    /// Semantic queries on the project. Each query first sends the files that have changed.
     class COMPILER(analyzer: Analyzer) is
         _analyzer
         _session: int
@@ -59,6 +59,24 @@ namespace Agent is
                     |> sort((a, b) => _order(a, b))
                     |> map(p => PROBLEM(_line(p.path, p.start_line), p.severity == 1, p.message))
                     |> list()
+        si
+
+        /// The lines that compare a string literal with `==` or `!=`. That compares references, so it's nearly always a mistake, but the
+        /// compiler accepts it.
+        reference_comparisons() -> Future[LINE[]] is
+            let result = LIST[LINE]()
+
+            for s in await _analyzer.sources() do
+                let lines = s.text.split('\n')
+
+                for i in 0..lines.count do
+                    if ["== \"", "!= \"", "\" ==", "\" !="] |> any(t => lines[i].contains(t)) then
+                        result.add(LINE(s.name, i + 1, lines[i].trim()))
+                    fi
+                od
+            od
+
+            return result
         si
 
         /// Everything in the project and its libraries that has a name with this text in it. The ones with exactly this name are first,
@@ -107,7 +125,7 @@ namespace Agent is
             return result |> sort((a, b) => rank(a) - rank(b)) |> list()
         si
 
-        /// What a name in a line of the project is: its declaration, and its documentation if it has any.
+        /// The declaration of a symbol, and its doc comment if it has one.
         ///
         /// Throws a `ToolException` if the name isn't there.
         describe(place: string, line: int, name: string) -> Future[string] is
@@ -124,7 +142,7 @@ namespace Agent is
             throw ToolException("the compiler doesn't know what {name} is there")
         si
 
-        /// The lines of the project that use what a name in a line is.
+        /// The references to a symbol in the project.
         ///
         /// Throws a `ToolException` if the name isn't there.
         references(place: string, line: int, name: string) -> Future[LINE[]] is
@@ -141,7 +159,7 @@ namespace Agent is
                     |> list()
         si
 
-        // Sends the files that have changed, and gets the problems in all of them.
+        // Sends the files that have changed, and gets the new diagnostics.
         _update() -> Future is
             _sources = await _analyzer.sources()
 
@@ -182,7 +200,7 @@ namespace Agent is
             od
         si
 
-        // Takes the problems in a reply, and returns whether those are all of them.
+        // Takes the diagnostics in a reply, and returns whether the compile is complete.
         _take(reply: string) -> bool is
             if !((ANALYSIS_MESSAGES.kind_of(reply) ?? "") =~ "diagnostics") then
                 // The next request sends everything again.

@@ -7,13 +7,13 @@ namespace Agent is
     /// - names: the way there from the root, which is empty for the root itself
     class PLACE(root: string public, names: string[] public);
 
-    /// The folders that the agent can use. This only looks at paths, so the files that use it have to deal with links.
+    /// The folders that the agent can use. This only looks at paths, so the implementation of `Files` has to deal with symbolic links.
     ///
     /// - project: the project's folder, which can be read
     /// - readable: other folders that can be read
     /// - writable: the folders that can be written, which can also be read
     ///
-    /// All of them are absolute paths without links.
+    /// All of them are absolute paths without symbolic links.
     class FOLDERS(project: string public, readable: string[] public, writable: string[] public) is
         /// The absolute path for a path from the model.
         ///
@@ -38,7 +38,7 @@ namespace Agent is
 
         /// Where a file or folder that can be read is.
         ///
-        /// - path: an absolute path without links
+        /// - path: an absolute path without symbolic links
         ///
         /// Throws a `ToolException` if it can't be read.
         to_read(path: string) -> PLACE is
@@ -55,7 +55,7 @@ namespace Agent is
 
         /// Where a file that can be written is.
         ///
-        /// - path: an absolute path without links
+        /// - path: an absolute path without symbolic links
         ///
         /// Throws a `ToolException` if it can't be written.
         to_write(path: string) -> PLACE is
@@ -97,7 +97,7 @@ namespace Agent is
             return if nearest? then PLACE(nearest, names |> skip(depth) |> LIST()) else null fi
         si
 
-        // Hidden files can have keys in them, or settings that other programs follow.
+        // Hidden files can have credentials in them, or settings that other programs follow.
         _check(place: PLACE, path: string) is
             if place.names |> any(n => n.starts_with(".")) then
                 throw ToolException("{path} is hidden, so you can't use it")

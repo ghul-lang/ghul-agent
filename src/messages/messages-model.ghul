@@ -4,7 +4,7 @@ namespace Agent is
     use Ghul.Result
     use Json.Value
 
-    /// A model whose service accepts requests in the format of Anthropic's Messages API.
+    /// A model behind Anthropic's Messages API, or a compatible one.
     ///
     /// - transport: carries the requests
     /// - name: the model's name, for the service
@@ -12,8 +12,8 @@ namespace Agent is
         _transport
         _name
 
-        /// The most tokens that the model can think with before each reply, or null to leave that to the service. A small local
-        /// model can think for minutes without this. The newest Claude models refuse a request that has it.
+        /// The thinking budget for each reply, in tokens, or null for the API's default. A small local model can think for
+        /// minutes without one. The newest Claude models reject a request that sets it.
         thinking_tokens: int? public
 
         send(request: REQUEST) -> Future[Reply] is
@@ -100,7 +100,7 @@ namespace Agent is
         dispose() => _reply.dispose()
     si
 
-    /// Writes requests in the Messages format.
+    /// Serializes requests for the Messages API.
     class MESSAGES_WRITER is
         /// The body of a request.
         ///
@@ -185,8 +185,8 @@ namespace Agent is
             return result
         si
 
-        // A reply that came in this format goes back as it was. One from elsewhere goes without its thinking, because a service
-        // accepts only what its own models thought.
+        // A reply that came in this format goes back as it was. One from elsewhere goes without its thinking blocks, because a service
+        // accepts only those of its own models.
         _reply_blocks(reply: WHOLE_REPLY) -> Value[] static is
             if let original: MESSAGES_BLOCKS = reply.original then
                 return original.blocks

@@ -19,7 +19,7 @@ This writes `command/out/native/ghul-agent`, which you can copy to a directory i
 
 ## choosing a model
 
-The agent sends its requests to a service that accepts the format of Anthropic's
+The agent sends its requests to a service that is compatible with Anthropic's
 [Messages API](https://platform.claude.com/docs/en/api/messages). It was tested with Gemma 4 12B, which
 [`llama-server`](https://github.com/ggml-org/llama.cpp) runs on your own computer:
 
@@ -27,7 +27,7 @@ The agent sends its requests to a service that accepts the format of Anthropic's
 llama-server --model gemma-4-12b.gguf --jinja --ctx-size 65536 --port 8181
 ```
 
-The agent uses `http://localhost:8181` unless you give it another address. If the service needs a key, set the
+The agent uses `http://localhost:8181` unless you give it another address. If the service needs an API key, set the
 environment variable `GHUL_AGENT_KEY` to it.
 
 The service gets everything that the model reads, including the text of your files.
@@ -68,12 +68,12 @@ ghul-agent --write src "Add a comment to each function in src/clock.ghul"
 | `--project <folder>` | the project's folder. If you leave it out, it's the current folder |
 | `--write <folder>` | let the agent change files in this folder. You can repeat it |
 | `--read <folder>` | let the agent read another folder. You can repeat it |
-| `--guide <file>` | give the model this text before the conversation. You can repeat it |
-| `--reference <file>` | let the model look things up in this text, such as ghūl's reference |
+| `--guide <file>` | append this file to the system prompt. You can repeat it |
+| `--reference <file>` | add a tool that looks things up in this file, such as ghūl's reference |
 | `--address <url>` | the address of the model's service |
 | `--model <name>` | the model's name, if the service has several |
-| `--thinking` | show what the model thinks before it replies |
-| `--thinking-tokens <n>` | limit how long the model thinks before each reply. Some services refuse this |
+| `--thinking` | show the model's thinking |
+| `--thinking-tokens <n>` | set a thinking budget for each reply, in tokens. Some services reject this |
 
 A small model doesn't know ghūl. To teach it, give it the guides from
 [ghul-agent-guide](https://github.com/ghul-lang/ghul-agent-guide), and let it look things up in
@@ -101,23 +101,23 @@ It can read the project's folder, and the folders that you name with `--write` a
 such as `.env` or anything in `.git`.
 
 It can write only in the folders that you name with `--write`. If you don't name one, it can't change anything. The
-agent refuses a path that leaves those folders, whether through `..` or through a link. You can't use `--write` with your
+agent rejects a path that leaves those folders, whether through `..` or a symbolic link. You can't use `--write` with your
 whole home folder.
 
-The model decides what your project's program does, so the agent limits the program when it runs it:
+The model decides what your project's program does, so the agent runs it in a sandbox, made with Landlock and seccomp:
 
-- It can't use the network, or a socket of any other kind.
+- It can't create a socket, so it can't use the network.
 - It can only read files in the project that aren't hidden, and the system's own programs and libraries.
-- It can only write files in a temporary folder, which is deleted when the agent finishes.
-- It can't see your environment variables, or send signals to other programs.
-- It can use 256 MB of memory, and is terminated after 10 seconds.
+- It can only write files in a temporary folder, which is deleted when the agent exits.
+- It can't see your environment variables, or send signals to processes outside the sandbox.
+- It has a memory limit of 256 MB and a timeout of 10 seconds.
 
-The compiler has limits too: it can write only in the project's `out` folder and the temporary folder. It can't use the
-network, so build the project once with `ghul build` before you start the agent. That fetches the libraries that the
-project uses.
+The compiler runs in a sandbox too: it can write only in the project's `out` folder and the temporary folder. It can't
+use the network, so build the project once with `ghul build` before you start the agent. That fetches the libraries that
+the project uses.
 
-These limits use Landlock, so you need Linux 6.12 or later on an x86-64 computer. On any other system, the model can't
-compile or run anything.
+The sandbox needs x86-64, and Linux 6.12 or later with Landlock enabled. On any other system, the model can't compile or
+run anything.
 
 ## using the library
 
@@ -133,7 +133,7 @@ Name it in your `ghul-project.json`:
 }
 ```
 
-An `Agent.AGENT` needs a model, the tools that the model can call, instructions for the model, and a display:
+An `Agent.AGENT` needs a model, tools, a system prompt, and a display:
 
 ```ghul
 let sources = Agent.SOURCE_FILES(files, display)
@@ -149,14 +149,14 @@ runs on:
 | trait | what it does |
 | --- | --- |
 | `Agent.Files` | reads and writes files, and decides which ones the agent can use |
-| `Agent.Transport` | sends a request to the model's service, and reads the reply as it arrives |
-| `Agent.Display` | shows the reply, the calls and the changes |
+| `Agent.Transport` | sends a request to the model's service, and streams the reply |
+| `Agent.Display` | shows the reply, the tool calls and the changes |
 | `Agent.Analyzer` | starts the compiler, and passes requests to it. You need it only for the tools that use the compiler |
 | `Agent.Runner` | compiles the project and runs its program. You need it only for the tool `run` |
 
 The files in `command/` implement all of them for Linux. To give the model another tool, implement `Agent.Tool`.
 
-`Agent.MESSAGES_MODEL` is the only part that uses the format of the Messages API. To use a service with another format,
+`Agent.MESSAGES_MODEL` is the only part that knows the wire format of the Messages API. To use a different API,
 implement `Agent.Model`.
 
 ## tests

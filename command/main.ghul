@@ -3,17 +3,17 @@ use Agent.Ending
 
 USAGE: string =>
     "usage: ghul-agent [options] [request]\n\n"
-    "Without a request, it asks you for one, again and again.\n\n"
+    "Without a request, it starts a conversation.\n\n"
     "  --project <folder>  the project (the current folder)\n"
     "  --write <folder>    a folder that the agent can change files in. You can repeat this\n"
     "  --read <folder>     another folder that it can read. You can repeat this\n"
-    "  --guide <file>      text for the model to read first. You can repeat this\n"
-    "  --reference <file>  a longer text that the model can look things up in\n"
+    "  --guide <file>      append this file to the system prompt. You can repeat this\n"
+    "  --reference <file>  add a tool that looks things up in this file\n"
     "  --address <url>     the model's service (http://localhost:8181)\n"
     "  --model <name>      the model's name (default)\n"
-    "  --thinking          show what the model thinks\n"
-    "  --thinking-tokens <n>  the most tokens that it can think with before each reply\n\n"
-    "If the service needs a key, set GHUL_AGENT_KEY to it."
+    "  --thinking          show the model's thinking\n"
+    "  --thinking-tokens <n>  the thinking budget for each reply, in tokens\n\n"
+    "If the service needs an API key, set GHUL_AGENT_KEY to it."
 
 /// What the command line says.
 class OPTIONS is
@@ -157,8 +157,8 @@ entry(args: string[]) -> Concurrency.Future[int] is
     fi
 
     try
-        if args.count > 0 /\ args[0] =~ "--confined" then
-            CONFINED.become(args |> skip(1) |> list())
+        if args.count > 0 /\ args[0] =~ "--sandbox" then
+            SANDBOX.become(args |> skip(1) |> list())
         fi
 
         let options = OPTIONS(args)
@@ -168,12 +168,12 @@ entry(args: string[]) -> Concurrency.Future[int] is
         let terminal = TERMINAL(has_color, options.shows_thinking)
         let sources = Agent.SOURCE_FILES(files, terminal)
         let project = use LINUX_PROJECT(files)
-        let can_run = CONFINED.is_possible
+        let can_run = SANDBOX.is_possible
 
         if !can_run then
             IO.Std.error.write_line(
-                "ghul-agent: the model can't compile or run the project, because this system can't limit what a program does. "
-                "That needs an x86-64 processor, and Linux 6.12 or later with Landlock turned on")
+                "ghul-agent: the model can't compile or run the project, because the sandbox isn't supported on this system. "
+                "It needs x86-64, and Linux 6.12 or later with Landlock enabled")
         fi
 
         let guides = [IO.File.read_all_text(g) for g in options.guides]

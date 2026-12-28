@@ -74,7 +74,7 @@ class TERMINAL(has_color: bool, shows_thinking: bool): Agent.Display is
         fi
     si
 
-    /// Text without the characters that could control the terminal, which a model or a file can contain.
+    /// Text without control characters, so that a model or a file can't inject terminal escape sequences.
     clean(text: string) -> string static =>
         text |> filter(c => c == '\n' \/ c == '\t' \/ (c >= ' ' /\ !(c >= '\u007F' /\ c < '\u00A0'))) |> string()
 

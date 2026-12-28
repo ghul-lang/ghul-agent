@@ -33,22 +33,22 @@ _copy_text(text: string) -> word
 @extern("libc", "execve", errno = -1)
 _execute(program: string, arguments: word, environment: word) -> Result[int, int]
 
-/// Runs a program that can only do what it needs to. The command starts itself with these arguments, limits itself, and then becomes
-/// the program:
+/// Runs a program in a sandbox. The command re-executes itself with these arguments, applies the sandbox to its own process, and then
+/// calls `execve`:
 ///
-///     --confined <limit>... -- <program> <argument>...
+///     --sandbox <rule>... -- <program> <argument>...
 ///
-/// Linux's Landlock limits which files it can use, and that it can only send signals to its own processes. A seccomp filter refuses
-/// sockets of every kind, so it can't use the network or talk to a service on the same computer. Nothing can undo this, and it
-/// includes every program that it starts.
-class CONFINED is
-    // Parts of Landlock's interface, which are the same on every kind of processor.
+/// A Landlock ruleset restricts file system access, and signals to processes outside the sandbox. A seccomp filter denies `socket`
+/// for every address family, so there is no network and no Unix domain sockets. The sandbox can't be lifted, and child processes
+/// inherit it.
+class SANDBOX is
+    // Landlock's system call numbers, which are the same on every architecture.
     CREATE_RULESET: long static => 444L
     ADD_RULE: long static => 445L
     RESTRICT_SELF: long static => 446L
     CLOSE_RANGE: long static => 436L
 
-    // The version of Landlock in Linux 6.12, the first that limits signals.
+    // The Landlock ABI version in Linux 6.12, the first with signal scoping.
     LANDLOCK_VERSION: long static => 6L
 
     EXECUTE: long static => 1L
@@ -57,38 +57,38 @@ class CONFINED is
     READ_FOLDER: long static => 8L
     TRUNCATE: long static => 0x4000L
 
-    // What can be done with a file, as opposed to a folder.
+    // The access rights that apply to a file, as opposed to a directory.
     ON_FILES: long static => 0x8000L | TRUNCATE | READ_FILE | WRITE_FILE | EXECUTE
 
-    // Everything that Landlock can refuse.
+    // Every file system access right.
     ALL: long static => 0xFFFFL
 
-    // All of it except making devices and sockets, and commands to devices.
+    // All of them except creating device nodes and sockets, and `ioctl` on devices.
     ALL_WRITING: long static => ALL & \(0x40L | 0x200L | 0x800L | 0x8000L)
 
-    /// The limit that lets it read and run what is in a folder.
+    /// The rule that allows reading and executing files in a directory.
     read(path: string) -> string static => "--read={path}"
 
-    /// The limit that lets it do anything in a folder.
+    /// The rule that allows full access to a directory.
     write(path: string) -> string static => "--write={path}"
 
-    /// The limit that lets it see the names in a folder.
+    /// The rule that allows listing a directory.
     list(path: string) -> string static => "--list={path}"
 
-    /// The limit on its memory.
+    /// The rule that sets the memory limit (`RLIMIT_DATA`).
     memory(bytes: long) -> string static => "--memory={bytes}"
 
-    /// Keeps it in the group of processes that it starts in, so that all of them can be terminated.
+    /// The rule that denies `setpgid` and `setsid`, so that the whole process group can be killed.
     ONE_GROUP: string static => "--one-group"
 
-    /// Sets a variable of its environment, which is otherwise empty.
+    /// Sets an environment variable. The environment is otherwise empty.
     variable(name: string, value: string) -> string static => "--variable={name}={value}"
 
     init() is si
 
-    /// Becomes a program with limits. It only returns if that fails, by throwing an `AgentException`.
+    /// Applies the sandbox and calls `execve`. It only returns if that fails, by throwing an `AgentException`.
     ///
-    /// - arguments: the limits, `--`, the program's path and its arguments
+    /// - arguments: the rules, `--`, the program's path and its arguments
     become(arguments: string[]) static is
         let split = 0..arguments.count |> find(i => arguments[i] =~ "--")
 
@@ -97,7 +97,7 @@ class CONFINED is
         fi
 
         if !is_possible then
-            throw AgentException("this system can't limit a program")
+            throw AgentException("the sandbox isn't supported on this system")
         fi
 
         let ruleset = _checked(_landlock_create(CREATE_RULESET, _numbers([ALL, 3L, 3L]), 24L, 0L), "Landlock")
@@ -119,18 +119,18 @@ class CONFINED is
                 _checked(_set_limit(2, _numbers([bytes, bytes])), "the memory limit")
             when "--one-group" then is_one_group = true
             when "--variable" then variables.add(value)
-            else throw AgentException("there isn't a limit {limit}")
+            else throw AgentException("unknown sandbox rule {limit}")
             esac
         od
 
         _checked(_set_limit(4, _numbers([0L, 0L])), "the limit on core files")
 
-        // PR_SET_NO_NEW_PRIVS is 38. Without it, the program could run another one that has more rights.
+        // PR_SET_NO_NEW_PRIVS is 38. Without it, the program could gain privileges from a setuid executable.
         _checked(_control(38, 1L, 0w, 0L, 0L), "the limit on rights")
         _checked(_landlock_restrict(RESTRICT_SELF, ruleset, 0L), "Landlock")
         _filter(is_one_group)
 
-        // Close every file but the standard ones when the program starts. CLOSE_RANGE_CLOEXEC is 4.
+        // Close every inherited file descriptor except stdin, stdout and stderr on `execve`. CLOSE_RANGE_CLOEXEC is 4.
         _checked(_close_range(CLOSE_RANGE, 3L, 0xFFFF_FFFFL, 4L), "closing files")
 
         let program = arguments[split + 1]
@@ -141,7 +141,7 @@ class CONFINED is
         fi
     si
 
-    /// Whether this system can limit a program: it needs an x86-64 processor, and Linux 6.12 or later with Landlock turned on.
+    /// Whether the sandbox works here: it needs x86-64, and Linux 6.12 or later with Landlock enabled.
     is_possible: bool static is
         let names = repeat(0ub) |> VECTOR(65 * 6) |> ARRAY()
 
@@ -169,21 +169,21 @@ class CONFINED is
         fi
     si
 
-    // Refuses some of the system's calls, with the error EPERM.
+    // Installs a seccomp filter that denies some system calls with EPERM.
     _filter(is_one_group: bool) static is
-        // socket, ptrace, unshare, mount, the calls for keys, perf_event_open, process_vm_readv and process_vm_writev, bpf,
-        // userfaultfd, io_uring_setup, which can open sockets itself, and pidfd_getfd.
+        // socket, ptrace, unshare, mount, the keyring calls, perf_event_open, process_vm_readv and process_vm_writev, bpf,
+        // userfaultfd, io_uring_setup, which can create sockets itself, and pidfd_getfd.
         let refused = [41, 101, 272, 165, 248, 249, 250, 298, 310, 311, 321, 323, 425, 438] ++ (if is_one_group then [109, 112] else [] fi)
             |> list()
         let code = LIST[long]()
 
-        // Terminate it if the call isn't for x86-64.
+        // Kill the process if the system call's architecture isn't x86-64.
         code.add(_step(0x20, 0, 0, 4L))
         code.add(_step(0x15, 1, 0, 0xC000003EL))
         code.add(_step(0x06, 0, 0, 0x80000000L))
         code.add(_step(0x20, 0, 0, 0L))
 
-        // The same calls have other numbers from here on.
+        // The x32 ABI has the same calls under numbers from here on.
         code.add(_step(0x35, refused.count + 1, 0, 0x40000000L))
 
         for i in 0..refused.count do
@@ -201,7 +201,7 @@ class CONFINED is
         assert steps.count > 0
     si
 
-    // One step of the filter: what to do, how many steps to skip if it's true and if it isn't, and a number.
+    // One BPF instruction: the opcode, the jump offsets if true and if false, and the operand.
     _step(operation: int, if_true: int, if_false: int, number: long) -> long static =>
         long(operation) | (long(if_true) << 16) | (long(if_false) << 24) | (number << 32)
 
@@ -209,7 +209,7 @@ class CONFINED is
 
     _numbers(numbers: long[]) -> ARRAY[ubyte] static => [byte_of(n, i) for n in numbers for i in 0..8] |> ARRAY()
 
-    // The addresses of copies that C can read, and 0 after the last one.
+    // A null-terminated array of pointers to C strings, as `execve` takes.
     _texts(texts: string{}) -> ARRAY[word] static => (texts |> map(t => _copy_text(t))) ++ [0w] |> ARRAY()
 
     _checked[T](result: Result[T, int], what: string) -> T static =>

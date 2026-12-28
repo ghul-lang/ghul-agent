@@ -4,7 +4,7 @@ use Ghul.Result
 @extern("libc", "socket", errno = -1)
 _open_socket(family: int, kind: int, protocol: int) -> Result[int, int]
 
-// Does what a program with limits shouldn't be able to: `hostile socket <family>` or `hostile memory <megabytes>`. Its exit status is
+// Does what the sandbox denies: `hostile socket <family>` or `hostile memory <megabytes>`. Its exit status is
 // 0 if it could.
 entry(args: string[]) -> int is
     let number = parse[int](args[1])!

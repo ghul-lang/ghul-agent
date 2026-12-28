@@ -14,7 +14,7 @@ namespace Agent is
     /// - before: what was in it, or null if the file is new
     /// - after: what is in it now, or null if it was deleted
     class CHANGE(path: string public, before: string? public, after: string? public) is
-        /// The lines that are different: those removed, and then those added. Equal lines at the start and the end are left out.
+        /// The diff: the lines removed, and then the lines added. The common prefix and suffix are left out.
         lines: CHANGED_LINE[] is
             let old = _lines(before)
             let now = _lines(after)
