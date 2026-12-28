@@ -109,7 +109,7 @@ The model decides what your project's program does, so the agent runs it in a sa
 - It can't create a socket, so it can't use the network.
 - It can only read files in the project that aren't hidden, and the system's own programs and libraries.
 - It can only write files in a temporary folder, which is deleted when the agent exits.
-- It can't see your environment variables, or send signals to processes outside the sandbox.
+- It can't read your environment variables, or send signals to processes outside the sandbox.
 - It has a memory limit of 256 MB and a timeout of 10 seconds.
 
 The compiler runs in a sandbox too: it can write only in the project's `out` folder and the temporary folder. It can't
@@ -156,7 +156,7 @@ runs on:
 
 The files in `command/` implement all of them for Linux. To give the model another tool, implement `Agent.Tool`.
 
-`Agent.MESSAGES_MODEL` is the only part that knows the wire format of the Messages API. To use a different API,
+`Agent.MESSAGES_MODEL` is the only part that uses the wire format of the Messages API. To use a different API,
 implement `Agent.Model`.
 
 ## tests
