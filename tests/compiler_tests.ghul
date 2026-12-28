@@ -201,6 +201,6 @@ reads_a_part_of_the_reference() is
     assert reference.find("Loops").starts_with("## loops\nfor and while")
     assert reference.find("loops").contains("# not a heading")
     assert reference.find("while").starts_with("## loops")
-    assert reference.find("s").contains("These parts have it too:\n- all: ")
+    assert reference.find("s").contains("These parts have it too:\n- unions: cases, not loops")
     assert reference.find("zebra") =~ "The reference doesn't have zebra. The headings are:\nall\nloops\nunions"
 si

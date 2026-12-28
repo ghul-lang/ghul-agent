@@ -116,8 +116,8 @@ The compiler has limits too: it can write only in the project's `out` folder and
 network, so build the project once with `ghul build` before you start the agent. That fetches the libraries that the
 project uses.
 
-These limits use Landlock, so you need Linux 6.12 or later on an x86-64 computer. On any other system, the model can't compile or run
-anything.
+These limits use Landlock, so you need Linux 6.12 or later on an x86-64 computer. On any other system, the model can't
+compile or run anything.
 
 ## using the library
 
