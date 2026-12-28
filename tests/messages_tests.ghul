@@ -186,6 +186,7 @@ a_request_has_what_the_format_needs() is
     let request = trial.transport.requests[0]
 
     assert Json.write(Json.get(request, "model")!) =~ "\"a-model\""
+    assert !(Json.get(request, "thinking")?)
     assert Json.write(Json.get(request, "system")!) =~ "\"be brief\""
     assert Json.write(Json.get(request, "messages")!) =~ "[{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"go\"}}]}}]"
     assert Json.write(Json.as_array(Json.get(request, "tools")!)![0]).ends_with(
@@ -209,8 +210,9 @@ replies_from_elsewhere_can_be_sent() is
             Agent.StopReason.CALLS, Agent.USAGE(1L, 0L, 1L), null))
     conversation.add_results([Agent.UserPart.RESULT("t", Agent.TOOL_RESULT("a", false))])
 
-    let request = Json.parse(Agent.MESSAGES_WRITER.write("m", Agent.REQUEST("", [], conversation.turns, 10)))
+    let request = Json.parse(Agent.MESSAGES_WRITER.write("m", 500, Agent.REQUEST("", [], conversation.turns, 10)))
 
+    assert Json.write(Json.get(request, "thinking")!) =~ "{{\"type\":\"enabled\",\"budget_tokens\":500}}"
     assert Json.write(Json.as_array(Json.get(request, "messages")!)![1]) =~
         "{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"ok\"}},"
         "{{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"list_files\",\"input\":{{}}}}]}}"

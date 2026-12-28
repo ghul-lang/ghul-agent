@@ -208,7 +208,7 @@ namespace Agent is
         _call(call: TOOL_CALL) -> Future[TOOL_RESULT] is
             let arguments = ARGUMENTS(call.arguments)
 
-            _display.call(call.tool, arguments.summary)
+            _display.call(call.tool, (_tools |> find(t => t.name =~ call.tool))?.summarize(arguments) ?? "")
 
             let result = await _result(call.tool, arguments)
 

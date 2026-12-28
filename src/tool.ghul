@@ -19,6 +19,9 @@ namespace Agent is
         /// Its arguments.
         parameters: PARAMETER[]
 
+        /// A call in one line, for the user.
+        summarize(arguments: ARGUMENTS) -> string => arguments.summary(parameters)
+
         /// Does what the model asked for.
         ///
         /// Throws a `ToolException` if it can't.
@@ -72,9 +75,9 @@ namespace Agent is
 
         _values
 
-        /// The arguments as one line, for the user. Long ones are cut.
-        summary: string =>
-            Json.as_object(_values)! |> map(f => _shown(Json.as_string(f.value) ?? Json.write(f.value))) |> join(" ")
+        /// The arguments as one line, for the user, in the order of the parameters. Long ones are cut.
+        summary(parameters: PARAMETER[]) -> string =>
+            parameters |> map(p => Json.get(_values, p.name)) |> filter(v => v?) |> map(v => _shown(Json.as_string(v!) ?? Json.write(v!))) |> join(" ")
 
         _shown(text: string) -> string is
             let line = text.replace("\n", "↵")

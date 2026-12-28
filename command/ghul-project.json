@@ -3,10 +3,10 @@
     "kind": "program",
     "targets": ["native"],
     "sources": ["*.ghul"],
-    "llvm": { "link-mode": "dynamic" },
+    "native": { "link-mode": "dynamic" },
     "dependencies": {
         "ghul-runtime": { "version": ">=64.7.0" },
         "ghul-agent": { "path": ".." },
-        "ghul-net": { "path": "../../../ghul-net/reply-in-parts" }
+        "ghul-net": { "git": "https://github.com/ghul-lang/ghul-net", "version": ">=0.5.0" }
     }
 }

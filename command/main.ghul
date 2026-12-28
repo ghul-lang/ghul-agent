@@ -10,7 +10,8 @@ USAGE: string =>
     "  --guide <file>      text for the model to read first. You can repeat this\n"
     "  --address <url>     the model's service (http://localhost:8181)\n"
     "  --model <name>      the model's name (default)\n"
-    "  --thinking          show what the model thinks\n\n"
+    "  --thinking          show what the model thinks\n"
+    "  --thinking-tokens <n>  the most tokens that it can think with before each reply\n\n"
     "If the service needs a key, set GHUL_AGENT_KEY to it."
 
 /// What the command line says.
@@ -22,6 +23,7 @@ class OPTIONS is
     address: string
     model: string
     shows_thinking: bool
+    thinking_tokens: int?
     request: string?
 
     /// Throws an `AgentException` if an option is wrong.
@@ -67,6 +69,14 @@ class OPTIONS is
         when "--guide" then guides.add(value)
         when "--address" then address = value
         when "--model" then model = value
+        when "--thinking-tokens" then
+            let number = parse[int](value)
+
+            if !number? \/ number < 1 then
+                throw Agent.AgentException("--thinking-tokens needs a number")
+            fi
+
+            thinking_tokens = number
         else throw Agent.AgentException("there isn't an option {name}")
         esac
     si
@@ -130,13 +140,15 @@ entry(args: string[]) -> Concurrency.Future[int] is
         let terminal = TERMINAL(has_color, options.shows_thinking)
         let sources = Agent.SOURCE_FILES(files, terminal)
         let guides = [IO.File.read_all_text(g) for g in options.guides]
+        let model = Agent.MESSAGES_MODEL(HTTP_TRANSPORT(options.address, Ghul.environment()["GHUL_AGENT_KEY"]), options.model)
         let agent =
             Agent.AGENT(
-                Agent.MESSAGES_MODEL(HTTP_TRANSPORT(options.address, Ghul.environment()["GHUL_AGENT_KEY"]), options.model),
+                model,
                 Agent.FILE_TOOLS.all(sources),
                 instructions(files, guides),
                 terminal)
 
+        model.thinking_tokens = options.thinking_tokens
         Concurrency.detach(stop_on_interrupt(agent))
 
         if let request = options.request then

@@ -234,6 +234,9 @@ namespace Agent is
             PARAMETER.text("new_text", "What to put there. If it's empty, the old text is deleted.")
         ]
 
+        // The change itself is shown too.
+        summarize(arguments: ARGUMENTS) -> string => arguments.summary(parameters |> take(1) |> list())
+
         run(arguments: ARGUMENTS) -> Future[string] is
             let path = arguments.text("path")
             let content = _sources.read(path)
@@ -303,6 +306,9 @@ namespace Agent is
         name: string => "create_file"
         description: string => "Makes a new file, and the folders that it needs. It can't replace a file: to change one, use edit_file."
         parameters: PARAMETER[] => [PARAMETER.text("path", "The file."), PARAMETER.text("text", "Everything that goes in it.")]
+
+        // The change itself is shown too.
+        summarize(arguments: ARGUMENTS) -> string => arguments.summary(parameters |> take(1) |> list())
 
         run(arguments: ARGUMENTS) -> Future[string] is
             let path = arguments.text("path")

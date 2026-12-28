@@ -12,8 +12,12 @@ namespace Agent is
         _transport
         _name
 
+        /// The most tokens that the model can think with before each reply, or null to leave that to the service. A small local
+        /// model can think for minutes without this. The newest Claude models refuse a request that has it.
+        thinking_tokens: int? public
+
         send(request: REQUEST) -> Future[Reply] is
-            let sent = await _transport.send(MESSAGES_WRITER.write(_name, request))
+            let sent = await _transport.send(MESSAGES_WRITER.write(_name, thinking_tokens, request))
 
             if let failed: Result.ERROR[TransportReply, IO.Error] = sent then
                 throw AgentException("the model can't be reached: {failed.error}")
@@ -101,13 +105,23 @@ namespace Agent is
         /// The body of a request.
         ///
         /// - name: the model's name
+        /// - thinking_tokens: the most that it can think with, or null
         /// - request: what to ask
-        write(name: string, request: REQUEST) -> string static is
+        write(name: string, thinking_tokens: int?, request: REQUEST) -> string static is
             let result = Json.object()
 
             Json.set(result, "model", Json.of(name))
             Json.set(result, "max_tokens", Json.of(request.most_tokens))
             Json.set(result, "stream", Json.of(true))
+
+            if thinking_tokens? then
+                let thinking = Json.object()
+
+                Json.set(thinking, "type", Json.of("enabled"))
+                Json.set(thinking, "budget_tokens", Json.of(thinking_tokens))
+                Json.set(result, "thinking", thinking)
+            fi
+
             Json.set(result, "system", Json.of(request.instructions))
             Json.set(result, "tools", Json.array([_tool(t) for t in request.tools]))
             Json.set(result, "messages", Json.array([_turn(t) for t in request.turns]))
