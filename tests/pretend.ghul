@@ -3,8 +3,8 @@ use Concurrency.Future
 use Ghul.Result
 use Json.Value
 
-// A model that plays back replies. Each has what the service sends, cut into pieces of a size.
-class PRETEND_MODEL(replies: (status: int, text: string)[], size: int): Agent.Model is
+// Plays back what a service sends, cut into pieces of a size.
+class PRETEND_TRANSPORT(replies: (status: int, text: string)[], size: int): Agent.Transport is
     _replies
     _size
 
@@ -18,21 +18,21 @@ class PRETEND_MODEL(replies: (status: int, text: string)[], size: int): Agent.Mo
         on_read = () is si
     si
 
-    send(request: string) -> Future[Result[Agent.Reply, IO.Error]] is
+    send(request: string) -> Future[Result[Agent.TransportReply, IO.Error]] is
         requests.add(Json.parse(request))
 
         if requests.count > _replies.count then
-            return Future.from_result[Result[Agent.Reply, IO.Error]](Result.ERROR(IO.Error.CLOSED))
+            return Future.from_result[Result[Agent.TransportReply, IO.Error]](Result.ERROR(IO.Error.CLOSED))
         fi
 
         let reply = _replies[requests.count - 1]
         let bytes = Text.Encoding.utf8.get_bytes(reply.text)
 
-        return Future.from_result[Result[Agent.Reply, IO.Error]](Result.OK(PRETEND_REPLY(reply.status, bytes, _size, on_read)))
+        return Future.from_result[Result[Agent.TransportReply, IO.Error]](Result.OK(PRETEND_BYTES(reply.status, bytes, _size, on_read)))
     si
 si
 
-class PRETEND_REPLY(status: int public, bytes: ARRAY[ubyte], size: int, on_read: () -> void): Agent.Reply is
+class PRETEND_BYTES(status: int public, bytes: ARRAY[ubyte], size: int, on_read: () -> void): Agent.TransportReply is
     _bytes
     _size
     _on_read
@@ -188,3 +188,66 @@ _hard_link(target: string, path: string) -> int
 _make_pipe(path: string, mode: uint) -> int
 
 text_bytes(text: string) -> ubyte[] => Text.Encoding.utf8.get_bytes(text)
+
+// A model without a format: it gives the library's own types. It plays back replies, or fails if there isn't another one.
+class PRETEND_MODEL(replies: Agent.WHOLE_REPLY[]): Agent.Model is
+    _replies
+
+    // The number of turns in each request.
+    requests: LIST[int]
+
+    // The turns of the last request.
+    turns: Agent.Turn[]
+
+    // Called before each event.
+    on_next: () -> void public
+
+    init(..) is
+        requests = LIST[int]()
+        turns = []
+        on_next = () is si
+    si
+
+    send(request: Agent.REQUEST) -> Future[Agent.Reply] is
+        turns = request.turns
+        requests.add(turns.count)
+
+        if requests.count > _replies.count then
+            throw Agent.AgentException("there isn't another reply")
+        fi
+
+        return PRETEND_REPLY(_replies[requests.count - 1], on_next)
+    si
+si
+
+class PRETEND_REPLY(reply: Agent.WHOLE_REPLY, on_next: () -> void): Agent.Reply is
+    _reply
+    _on_next
+    _next: int
+    _is_disposed: bool
+
+    next() -> Future[Agent.ReplyEvent] is
+        _on_next()
+
+        if _is_disposed then
+            throw Agent.AgentException("it was closed")
+        fi
+
+        _next = _next + 1
+
+        if _next > _reply.parts.count then
+            return Agent.ReplyEvent.END(_reply)
+        fi
+
+        return
+            case _reply.parts[_next - 1]
+            when t: Agent.ReplyPart.TEXT then Agent.ReplyEvent.TEXT(t.text)
+            when t: Agent.ReplyPart.THINKING then Agent.ReplyEvent.THINKING(t.text)
+            when c: Agent.ReplyPart.CALL then Agent.ReplyEvent.TEXT("")
+            esac
+    si
+
+    dispose() is
+        _is_disposed = true
+    si
+si

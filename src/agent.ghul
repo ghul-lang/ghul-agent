@@ -1,7 +1,6 @@
 namespace Agent is
     use default
     use Concurrency.Future
-    use Json.Value
 
     /// How a turn ended.
     union Ending is
@@ -27,6 +26,7 @@ namespace Agent is
 
         _model
         _tools
+        _instructions
         _display
         _conversation: CONVERSATION
 
@@ -34,11 +34,8 @@ namespace Agent is
         _reply: Reply?
         _is_stopped: bool
 
-        // How often each call has failed in this turn: the tool's name and its arguments.
-        _failures: MAP[(name: string, arguments: string), int]
-
-        /// The name that requests give the model.
-        model_name: string public
+        // How often each call has failed in this turn: the tool's name, and its arguments as JSON.
+        _failures: MAP[(tool: string, arguments: string), int]
 
         /// The most tokens that a reply can have.
         most_tokens: int public
@@ -59,9 +56,8 @@ namespace Agent is
         is_busy: bool
 
         init(..) is
-            _conversation = CONVERSATION(instructions, tools)
-            _failures = MAP[(name: string, arguments: string), int]()
-            model_name = "default"
+            _conversation = CONVERSATION()
+            _failures = MAP[(tool: string, arguments: string), int]()
             most_tokens = 16_000
             most_requests = 25
         si
@@ -108,177 +104,113 @@ namespace Agent is
             while requests < most_requests do
                 requests = requests + 1
 
-                let reader = await _receive()
+                let reply = await _receive()
 
-                if _is_stopped then
+                if !reply? then
                     return Ending.STOPPED
                 fi
 
-                let reason = reader.stop_reason ?? "end_turn"
+                let calls = reply.calls
 
-                if reason =~ "refusal" then
+                if reply.reason == StopReason.DECLINED then
                     return Ending.FAILED("the model declined to go on")
-                fi
-
-                let blocks = reader.blocks
-
-                if blocks.count == 0 then
+                elif reply.parts.count == 0 /\ reply.reason != StopReason.PAUSED then
                     return Ending.FAILED("the model's reply was empty")
                 fi
 
-                _conversation.add_reply(blocks)
+                _conversation.add_reply(reply)
 
-                if reader.has_calls then
+                if calls.count > 0 then
                     // A reply that was cut off can have half a call, so nothing in it runs. Every call needs a result, though.
-                    let results = await _run(blocks, reader.invalid, reason =~ "tool_use")
-
-                    _conversation.add_results(results)
+                    _conversation.add_results(await _run(calls, reply.reason == StopReason.CALLS))
 
                     if _is_stopped then
                         return Ending.STOPPED
-                    fi
-
-                    if _failures.values |> any(n => n >= MOST_FAILURES) then
+                    elif _failures.values |> any(n => n >= MOST_FAILURES) then
                         return Ending.FAILED("the model repeated a call that fails")
                     fi
                 fi
 
-                case reason
-                when "tool_use", "pause_turn" then
-                when "max_tokens" then
-                    if !reader.has_calls then
-                        return Ending.FAILED("the reply was cut off, because it reached {most_tokens} tokens")
-                    fi
-                when "model_context_window_exceeded" then
+                if reply.reason == StopReason.TOO_LONG then
                     return Ending.FAILED("the conversation is too long for the model, so start a new one")
-                else
-                    if !reader.has_calls then
+                elif calls.count == 0 then
+                    case reply.reason
+                    when StopReason.CUT_OFF then
+                        return Ending.FAILED("the reply was cut off, because it reached {most_tokens} tokens")
+                    when StopReason.PAUSED then
+                    else
                         return Ending.FINISHED
-                    fi
-                esac
+                    esac
+                fi
             od
 
             return Ending.FAILED("this turn has made {most_requests} requests, which is the most that it can")
         si
 
-        // Throws an `AgentException` if the whole reply doesn't arrive.
-        _receive() -> Future[REPLY_READER] is
-            let reader = REPLY_READER(_display)
-            let sent = await _model.send(_conversation.request(model_name, most_tokens))
-
-            if let failed: Ghul.Result.ERROR[Reply, IO.Error] = sent then
-                throw AgentException("the model can't be reached: {failed.error}")
-            fi
-
-            let reply = use sent!
+        // Returns null if the user stopped it.
+        _receive() -> Future[WHOLE_REPLY?] is
+            let reply = use await _model.send(REQUEST(_instructions, _tools, _conversation.turns, most_tokens))
 
             _reply = reply
 
             try
-                if _is_stopped then
-                    return reader
-                fi
-
-                if reply.status != 200 then
-                    throw AgentException(await _refusal(reply))
-                fi
-
-                let events = EVENT_READER()
-
-                while !reader.is_complete do
-                    let result = await reply.read()
+                while !_is_stopped do
+                    let event = await reply.next()
 
                     if _is_stopped then
-                        return reader
+                        return null
                     fi
 
-                    if let failed: Ghul.Result.ERROR[ubyte[]?, IO.Error] = result then
-                        throw AgentException("the connection to the model was lost: {failed.error}")
-                    fi
+                    case event
+                    when t: ReplyEvent.TEXT then _display.write(t.text)
+                    when t: ReplyEvent.THINKING then _display.think(t.text)
+                    when e: ReplyEvent.END then
+                        input_tokens = e.reply.usage.input
+                        output_tokens = output_tokens + e.reply.usage.output
 
-                    let bytes = result!
-
-                    if !bytes? then
-                        throw AgentException("the model's reply ended early")
-                    fi
-
-                    for data in events.add(bytes) do
-                        reader.accept(data)
-                    od
+                        return e.reply
+                    esac
                 od
+
+                return null
             finally
                 _reply = null
             yrt
-
-            input_tokens = reader.input_tokens
-            output_tokens = output_tokens + reader.output_tokens
-
-            return reader
         si
 
-        _refusal(reply: Reply) -> Future[string] is
-            let bytes = LIST[ubyte]()
+        _run(calls: TOOL_CALL[], is_whole: bool) -> Future[UserPart[]] is
+            let results = LIST[UserPart]()
 
-            while bytes.count < 100_000 do
-                let result = await reply.read()
-
-                if let ok: Ghul.Result.OK[ubyte[]?, IO.Error] = result /\ ok.value? then
-                    bytes.add_range(ok.value)
-                else
-                    break
-                fi
-            od
-
-            let message = _message_in(Text.Encoding.utf8.get_string(bytes |> ARRAY()))
-
-            return "the model's service refused the request: {message ?? "status {reply.status}"}"
-        si
-
-        _message_in(report: string) -> string? is
-            try
-                return REPLY_READER.error_text(Json.parse(report))
-            catch e: Json.ParseException
-                return null
-            yrt
-        si
-
-        _run(blocks: Value[], invalid: SET[string], is_whole: bool) -> Future[(id: string, result: TOOL_RESULT)[]] is
-            let results = LIST[(id: string, result: TOOL_RESULT)]()
-
-            for block in blocks |> filter(b => REPLY_READER.text_of(b, "type") =~ "tool_use") do
-                let id = REPLY_READER.text_of(block, "id") ?? ""
-                let name = REPLY_READER.text_of(block, "name") ?? ""
-                let input = Json.get(block, "input")!
-
+            for call in calls do
                 let result =
                     if _is_stopped then
                         TOOL_RESULT("the user stopped this before it ran", true)
                     elif !is_whole then
                         TOOL_RESULT("this didn't run, because your reply was cut off. Make a smaller change", true)
-                    elif invalid.contains(id) then
+                    elif !call.is_valid then
                         TOOL_RESULT("the arguments aren't valid JSON", true)
                     else
-                        await _call(name, input)
+                        await _call(call)
                     fi
 
                 if result.is_error then
-                    let key = (name = name, arguments = Json.write(input))
+                    let key = (tool = call.tool, arguments = Json.write(call.arguments))
 
                     _failures[key] = (if _failures.contains_key(key) then _failures[key] else 0 fi) + 1
                 fi
 
-                results.add((id = id, result = result))
+                results.add(UserPart.RESULT(call.id, result))
             od
 
             return results
         si
 
-        _call(name: string, input: Value) -> Future[TOOL_RESULT] is
-            let arguments = ARGUMENTS(input)
+        _call(call: TOOL_CALL) -> Future[TOOL_RESULT] is
+            let arguments = ARGUMENTS(call.arguments)
 
-            _display.call(name, arguments.summary)
+            _display.call(call.tool, arguments.summary)
 
-            let result = await _result(name, arguments)
+            let result = await _result(call.tool, arguments)
 
             _display.finish(result)
 

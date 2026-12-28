@@ -1,112 +1,56 @@
 namespace Agent is
     use default
-    use Json.Value
+
+    /// What one side said.
+    union Turn is
+        /// The user, or the tools.
+        USER(parts: LIST[UserPart]);
+
+        /// The model.
+        MODEL(reply: WHOLE_REPLY);
+    si
+
+    /// A part of what a model is told.
+    union UserPart is
+        /// Something that the user said.
+        TEXT(text: string);
+
+        /// What a tool returned. `id` is that of the call.
+        RESULT(id: string, result: TOOL_RESULT);
+    si
 
     /// Everything that was said, which only grows. A service can keep what it read before, and can refuse a request whose earlier
     /// part isn't as it was.
-    ///
-    /// - instructions: what the model is told before the conversation
-    /// - tools: what it can do
-    class CONVERSATION(instructions: string, tools: Tool[]) is
-        _instructions
-        _definitions: Value
-        _messages: LIST[Value]
+    class CONVERSATION is
+        _turns: LIST[Turn]
 
-        init(..) is
-            _definitions = Json.array(tools |> map(_definition))
-            _messages = LIST[Value]()
+        /// What was said, in order.
+        turns: Turn[] => _turns
+
+        init() is
+            _turns = LIST[Turn]()
         si
-
-        /// The number of messages.
-        count: int => _messages.count
 
         /// Adds something that the user said.
-        add_text(text: string) is
-            let block = Json.object()
-
-            Json.set(block, "type", Json.of("text"))
-            Json.set(block, "text", Json.of(text))
-            _add_from_user([block])
-        si
+        add_text(text: string) => _add_from_user([UserPart.TEXT(text)])
 
         /// Adds the model's reply.
-        ///
-        /// - blocks: its blocks, as they came
-        add_reply(blocks: Value[]) =>
-            _messages.add(_message("assistant", blocks))
+        add_reply(reply: WHOLE_REPLY) => _turns.add(Turn.MODEL(reply))
 
         /// Adds what the tools returned. All the results for one reply have to come together.
-        ///
-        /// - results: the id of each call, and its result
-        add_results(results: (id: string, result: TOOL_RESULT)[]) is
-            let blocks = LIST[Value]()
+        add_results(results: UserPart[]) => _add_from_user(results)
 
-            for r in results do
-                let block = Json.object()
-
-                Json.set(block, "type", Json.of("tool_result"))
-                Json.set(block, "tool_use_id", Json.of(r.id))
-                Json.set(block, "content", Json.of(r.result.text))
-
-                if r.result.is_error then
-                    Json.set(block, "is_error", Json.of(true))
-                fi
-
-                blocks.add(block)
-            od
-
-            _add_from_user(blocks)
-        si
-
-        /// The request for the next reply, as JSON.
-        ///
-        /// - model: the model's name
-        /// - most_tokens: the most that the reply can have
-        request(model: string, most_tokens: int) -> string is
-            let result = Json.object()
-
-            Json.set(result, "model", Json.of(model))
-            Json.set(result, "max_tokens", Json.of(most_tokens))
-            Json.set(result, "stream", Json.of(true))
-            Json.set(result, "system", Json.of(_instructions))
-            Json.set(result, "tools", _definitions)
-            Json.set(result, "messages", Json.array(_messages))
-
-            return Json.write(result)
-        si
-
-        // If a turn failed, the last message is still the user's. Some models need the two sides to take turns, so this adds to it.
-        _add_from_user(blocks: Value[]) is
-            if _messages.count > 0 then
-                let last = _messages[_messages.count - 1]
-
-                if REPLY_READER.text_of(last, "role") =~ "user" then
-                    Json.as_array(Json.get(last, "content")!)!.add_range(blocks)
+        // If a request failed, the last turn is still the user's. The two sides have to take turns, so this adds to it.
+        _add_from_user(parts: UserPart[]) is
+            if _turns.count > 0 then
+                if let last: Turn.USER = _turns[_turns.count - 1] then
+                    last.parts.add_range(parts)
 
                     return
                 fi
             fi
 
-            _messages.add(_message("user", blocks))
-        si
-
-        _message(role: string, blocks: Value[]) -> Value is
-            let result = Json.object()
-
-            Json.set(result, "role", Json.of(role))
-            Json.set(result, "content", Json.array(blocks))
-
-            return result
-        si
-
-        _definition(tool: Tool) -> Value is
-            let result = Json.object()
-
-            Json.set(result, "name", Json.of(tool.name))
-            Json.set(result, "description", Json.of(tool.description))
-            Json.set(result, "input_schema", PARAMETER.schema(tool.parameters))
-
-            return result
+            _turns.add(Turn.USER(parts |> LIST()))
         si
     si
 si

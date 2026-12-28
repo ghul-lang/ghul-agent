@@ -7,6 +7,7 @@
         "ghul-runtime": { "version": ">=64.7.0" },
         "ghul-agent": { "path": ".." }
     },
+    "diagnostics": { "suppress": ["impure-function-argument"] },
     "test": {
         "sources": ["*_tests.ghul", "pretend.ghul", "../command/linux-files.ghul"],
         "dependencies": {

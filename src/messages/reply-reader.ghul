@@ -2,55 +2,37 @@ namespace Agent is
     use default
     use Json.Value
 
-    /// Puts a reply together from its events. It keeps every block as it came, also those of a kind that it doesn't know, because
-    /// the service can require them back unchanged.
-    ///
-    /// - display: shows the text as it arrives
-    class REPLY_READER(display: Display) is
-        _display
+    /// Puts a reply together from the events of the Messages format. It keeps every block as it came, also those of a kind that it
+    /// doesn't know, because the service can require them back unchanged. Blocks can overlap: llama-server starts one before the
+    /// last one stops.
+    class MESSAGES_READER is
         _blocks: MAP[int, Value]
         _order: LIST[int]
 
         // The arguments of each tool call, which arrive as pieces of JSON.
         _arguments: MAP[int, Text.StringBuilder]
 
-        /// The ids of the tool calls whose arguments weren't valid JSON.
-        invalid: SET[string]
+        // The tool calls whose arguments weren't valid JSON.
+        _invalid: SET[int]
 
-        /// Why the reply ended, such as `end_turn` or `tool_use`, or null if it didn't say.
-        stop_reason: string?
+        _stop_reason: string?
+        _input: long
+        _cached: long
+        _output: long
 
-        /// Whether the whole reply has arrived.
-        is_complete: bool
-
-        /// The number of tokens that the request had.
-        input_tokens: long
-
-        /// How many of those the service had kept from an earlier request.
-        cached_tokens: long
-
-        /// The number of tokens that the reply has.
-        output_tokens: long
-
-        init(..) is
+        init() is
             _blocks = MAP[int, Value]()
             _order = LIST[int]()
             _arguments = MAP[int, Text.StringBuilder]()
-            invalid = SET[string]()
+            _invalid = SET[int]()
         si
 
-        /// The reply's blocks, in order.
-        blocks: Value[] => _order |> map(i => _blocks[i]) |> filter(b => !_is_empty_text(b)) |> list()
-
-        /// Whether one of the blocks calls a tool.
-        has_calls: bool => blocks |> any(b => text_of(b, "type") =~ "tool_use")
-
-        /// Takes the next event.
+        /// Takes the next event, and returns what the user can be shown of it, or null.
         ///
         /// - data: the event's data, which is JSON
         ///
         /// Throws an `AgentException` if the event says that the service failed, or isn't JSON.
-        accept(data: string) is
+        accept(data: string) -> ReplyEvent? is
             let event = _parse(data)
 
             case text_of(event, "type") ?? ""
@@ -65,7 +47,7 @@ namespace Agent is
             when "content_block_delta" then
                 if let index = _index_of(event), delta = Json.get(event, "delta") then
                     if _blocks.contains_key(index) then
-                        _extend(index, _blocks[index], delta)
+                        return _extend(index, _blocks[index], delta)
                     fi
                 fi
             when "content_block_stop" then
@@ -74,7 +56,7 @@ namespace Agent is
                 fi
             when "message_delta" then
                 if let delta = Json.get(event, "delta") then
-                    stop_reason = text_of(delta, "stop_reason") ?? stop_reason
+                    _stop_reason = text_of(delta, "stop_reason") ?? _stop_reason
                 fi
 
                 if let usage = Json.get(event, "usage") then
@@ -85,12 +67,14 @@ namespace Agent is
                     _finish(index)
                 od
 
-                is_complete = true
+                return ReplyEvent.END(_whole())
             when "error" then
                 throw AgentException("the model's service failed: {error_text(event) ?? "it didn't say why"}")
             else
                 // A `ping`, or something newer than this.
             esac
+
+            return null
         si
 
         /// What a text field of an object has, or null if it doesn't have that field.
@@ -113,6 +97,43 @@ namespace Agent is
             else
                 null
             fi
+
+        _whole() -> WHOLE_REPLY is
+            // Services refuse a request that has a block with empty text.
+            let order = _order |> filter(i => !_is_empty_text(_blocks[i])) |> LIST()
+
+            return
+                WHOLE_REPLY(
+                    [_part(i, _blocks[i]) for i in order] |> filter(p => p?) |> map(p => p!) |> list(),
+                    _reason,
+                    USAGE(_input, _cached, _output),
+                    MESSAGES_BLOCKS(order |> map(i => _blocks[i]) |> LIST()))
+        si
+
+        _reason: StopReason =>
+            case _stop_reason ?? ""
+            when "tool_use" then StopReason.CALLS
+            when "max_tokens" then StopReason.CUT_OFF
+            when "pause_turn" then StopReason.PAUSED
+            when "refusal" then StopReason.DECLINED
+            when "model_context_window_exceeded" then StopReason.TOO_LONG
+            else StopReason.FINISHED
+            esac
+
+        // Null for a kind that this doesn't know.
+        _part(index: int, block: Value) -> ReplyPart? =>
+            case text_of(block, "type") ?? ""
+            when "text" then ReplyPart.TEXT(text_of(block, "text") ?? "")
+            when "thinking" then ReplyPart.THINKING(text_of(block, "thinking") ?? "")
+            when "tool_use" then
+                ReplyPart.CALL(
+                    TOOL_CALL(
+                        text_of(block, "id") ?? "",
+                        text_of(block, "name") ?? "",
+                        Json.get(block, "input") ?? Json.object(),
+                        !_invalid.contains(index)))
+            else null
+            esac
 
         _parse(data: string) -> Value is
             try
@@ -139,18 +160,20 @@ namespace Agent is
             fi
         si
 
-        _extend(index: int, block: Value, delta: Value) is
+        _extend(index: int, block: Value, delta: Value) -> ReplyEvent? is
             case text_of(delta, "type") ?? ""
             when "text_delta" then
                 let text = text_of(delta, "text") ?? ""
 
                 _append(block, "text", text)
-                _display.write(text)
+
+                return ReplyEvent.TEXT(text)
             when "thinking_delta" then
                 let text = text_of(delta, "thinking") ?? ""
 
                 _append(block, "thinking", text)
-                _display.think(text)
+
+                return ReplyEvent.THINKING(text)
             when "signature_delta" then
                 Json.set(block, "signature", Json.of(text_of(delta, "signature") ?? ""))
             when "input_json_delta" then
@@ -159,6 +182,8 @@ namespace Agent is
                 fi
             else
             esac
+
+            return null
         si
 
         _append(block: Value, name: string, text: string) =>
@@ -186,7 +211,7 @@ namespace Agent is
                 catch e: Json.ParseException
                 yrt
 
-                invalid.add(text_of(block, "id") ?? "")
+                _invalid.add(index)
             elif let input = Json.get(block, "input") then
                 if Json.as_object(input)? then
                     return
@@ -201,11 +226,16 @@ namespace Agent is
                 if let value = Json.get(usage, name) then Json.as_long(value) else null fi
 
             if let input = number("input_tokens") then
-                cached_tokens = number("cache_read_input_tokens") ?? 0L
-                input_tokens = input + cached_tokens + (number("cache_creation_input_tokens") ?? 0L)
+                _cached = number("cache_read_input_tokens") ?? 0L
+                _input = input + _cached + (number("cache_creation_input_tokens") ?? 0L)
             fi
 
-            output_tokens = number("output_tokens") ?? output_tokens
+            _output = number("output_tokens") ?? _output
         si
     si
+
+    /// The blocks of a reply as they came.
+    ///
+    /// - blocks: each is a JSON object
+    class MESSAGES_BLOCKS(blocks: LIST[Value] public);
 si

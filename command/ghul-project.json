@@ -1,0 +1,12 @@
+{
+    "name": "ghul-agent",
+    "kind": "program",
+    "targets": ["native"],
+    "sources": ["*.ghul"],
+    "llvm": { "link-mode": "dynamic" },
+    "dependencies": {
+        "ghul-runtime": { "version": ">=64.7.0" },
+        "ghul-agent": { "path": ".." },
+        "ghul-net": { "path": "../../../ghul-net/reply-in-parts" }
+    }
+}

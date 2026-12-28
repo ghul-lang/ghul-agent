@@ -1,0 +1,96 @@
+use default
+
+/// Shows what the agent does in a terminal, or in plain text.
+///
+/// - has_color: whether to use colors
+/// - shows_thinking: whether to show what the model thinks
+class TERMINAL(has_color: bool, shows_thinking: bool): Agent.Display is
+    // The most lines of one change that are shown.
+    MOST_LINES: int static => 60
+
+    GRAY: string static => "90"
+    RED: string static => "31"
+    GREEN: string static => "32"
+    BLUE: string static => "34"
+
+    _has_color
+    _shows_thinking
+
+    // Whether the cursor is in a line that has something in it.
+    _is_inside: bool
+    _is_thinking: bool
+
+    write(text: string) is
+        _stop_thinking()
+        _put(clean(text))
+    si
+
+    think(text: string) is
+        if _shows_thinking then
+            if !_is_thinking then
+                end_line()
+                _is_thinking = true
+            fi
+
+            _put(_colored(GRAY, clean(text)))
+        fi
+    si
+
+    call(tool: string, summary: string) => line(BLUE, "{tool} {summary}")
+
+    finish(result: Agent.TOOL_RESULT) is
+        if result.is_error then
+            line(RED, "  {result.text.split('\n')[0]}")
+        fi
+    si
+
+    show(change: Agent.CHANGE) is
+        let lines = change.lines
+
+        line(BLUE, "{if !change.before? then "new file" elif !change.after? then "deleted" else "changed" fi} {change.path}")
+
+        for l in lines |> take(MOST_LINES) do
+            line(if l.is_added then GREEN else RED fi, "{l.number,5} {if l.is_added then "+" else "-" fi} {l.text}")
+        od
+
+        if lines.count > MOST_LINES then
+            line(GRAY, "      and {lines.count - MOST_LINES} more lines")
+        fi
+    si
+
+    /// Writes a whole line.
+    line(color: string, text: string) is
+        end_line()
+        _put(_colored(color, clean(text)))
+        end_line()
+    si
+
+    /// Starts a new line, if the cursor isn't at the start of one.
+    end_line() is
+        _is_thinking = false
+
+        if _is_inside then
+            _put("\n")
+        fi
+    si
+
+    /// Text without the characters that could control the terminal, which a model or a file can contain.
+    clean(text: string) -> string static =>
+        text |> filter(c => c == '\n' \/ c == '\t' \/ (c >= ' ' /\ !(c >= '\u007F' /\ c < '\u00A0'))) |> string()
+
+    _stop_thinking() is
+        if _is_thinking then
+            end_line()
+        fi
+    si
+
+    _colored(color: string, text: string) -> string => if _has_color then "\u001B[{color}m{text}\u001B[0m" else text fi
+
+    _put(text: string) is
+        if text !~ "" then
+            IO.Std.out.write(text)
+            IO.Std.out.flush()
+            _is_inside = !text.ends_with('\n')
+        fi
+    si
+si

@@ -1,0 +1,201 @@
+namespace Agent is
+    use default
+    use Concurrency.Future
+    use Ghul.Result
+    use Json.Value
+
+    /// A model whose service accepts requests in the format of Anthropic's Messages API.
+    ///
+    /// - transport: carries the requests
+    /// - name: the model's name, for the service
+    class MESSAGES_MODEL(transport: Transport, name: string): Model is
+        _transport
+        _name
+
+        send(request: REQUEST) -> Future[Reply] is
+            let sent = await _transport.send(MESSAGES_WRITER.write(_name, request))
+
+            if let failed: Result.ERROR[TransportReply, IO.Error] = sent then
+                throw AgentException("the model can't be reached: {failed.error}")
+            fi
+
+            let reply = sent!
+
+            if reply.status != 200 then
+                let report = await _read_all(reply)
+
+                reply.dispose()
+
+                throw AgentException("the model's service refused the request: {_message_in(report) ?? "status {reply.status}"}")
+            fi
+
+            return MESSAGES_REPLY(reply)
+        si
+
+        _read_all(reply: TransportReply) -> Future[string] is
+            let bytes = LIST[ubyte]()
+
+            while bytes.count < 100_000 do
+                let result = await reply.read()
+
+                if let ok: Result.OK[ubyte[]?, IO.Error] = result /\ ok.value? then
+                    bytes.add_range(ok.value)
+                else
+                    break
+                fi
+            od
+
+            return Text.Encoding.utf8.get_string(bytes |> ARRAY())
+        si
+
+        _message_in(report: string) -> string? is
+            try
+                return MESSAGES_READER.error_text(Json.parse(report))
+            catch e: Json.ParseException
+                return null
+            yrt
+        si
+    si
+
+    class MESSAGES_REPLY(reply: TransportReply): Reply is
+        _reply
+        _events: EVENT_READER
+        _reader: MESSAGES_READER
+        _waiting: Collections.QUEUE[ReplyEvent]
+
+        init(..) is
+            _events = EVENT_READER()
+            _reader = MESSAGES_READER()
+            _waiting = Collections.QUEUE[ReplyEvent]()
+        si
+
+        next() -> Future[ReplyEvent] is
+            while _waiting.count == 0 do
+                let result = await _reply.read()
+
+                if let failed: Result.ERROR[ubyte[]?, IO.Error] = result then
+                    throw AgentException("the connection to the model was lost: {failed.error}")
+                fi
+
+                let bytes = result!
+
+                if !bytes? then
+                    throw AgentException("the model's reply ended early")
+                fi
+
+                for data in _events.add(bytes) do
+                    if let event = _reader.accept(data) then
+                        _waiting.enqueue(event)
+                    fi
+                od
+            od
+
+            return _waiting.dequeue()
+        si
+
+        dispose() => _reply.dispose()
+    si
+
+    /// Writes requests in the Messages format.
+    class MESSAGES_WRITER is
+        /// The body of a request.
+        ///
+        /// - name: the model's name
+        /// - request: what to ask
+        write(name: string, request: REQUEST) -> string static is
+            let result = Json.object()
+
+            Json.set(result, "model", Json.of(name))
+            Json.set(result, "max_tokens", Json.of(request.most_tokens))
+            Json.set(result, "stream", Json.of(true))
+            Json.set(result, "system", Json.of(request.instructions))
+            Json.set(result, "tools", Json.array([_tool(t) for t in request.tools]))
+            Json.set(result, "messages", Json.array([_turn(t) for t in request.turns]))
+
+            return Json.write(result)
+        si
+
+        init() is si
+
+        _tool(tool: Tool) -> Value static is
+            let result = Json.object()
+
+            Json.set(result, "name", Json.of(tool.name))
+            Json.set(result, "description", Json.of(tool.description))
+            Json.set(result, "input_schema", PARAMETER.schema(tool.parameters))
+
+            return result
+        si
+
+        _turn(turn: Turn) -> Value static =>
+            case turn
+            when u: Turn.USER then _message("user", [_user_block(p) for p in u.parts])
+            when m: Turn.MODEL then _message("assistant", _reply_blocks(m.reply))
+            esac
+
+        _message(role: string, blocks: Value[]) -> Value static is
+            let result = Json.object()
+
+            Json.set(result, "role", Json.of(role))
+            Json.set(result, "content", Json.array(blocks))
+
+            return result
+        si
+
+        _user_block(part: UserPart) -> Value static =>
+            case part
+            when t: UserPart.TEXT then _text(t.text)
+            when r: UserPart.RESULT then _result(r.id, r.result)
+            esac
+
+        _text(text: string) -> Value static is
+            let result = Json.object()
+
+            Json.set(result, "type", Json.of("text"))
+            Json.set(result, "text", Json.of(text))
+
+            return result
+        si
+
+        _result(id: string, value: TOOL_RESULT) -> Value static is
+            let result = Json.object()
+
+            Json.set(result, "type", Json.of("tool_result"))
+            Json.set(result, "tool_use_id", Json.of(id))
+            Json.set(result, "content", Json.of(value.text))
+
+            if value.is_error then
+                Json.set(result, "is_error", Json.of(true))
+            fi
+
+            return result
+        si
+
+        // A reply that came in this format goes back as it was. One from elsewhere goes without its thinking, because a service
+        // accepts only what its own models thought.
+        _reply_blocks(reply: WHOLE_REPLY) -> Value[] static is
+            if let original: MESSAGES_BLOCKS = reply.original then
+                return original.blocks
+            fi
+
+            let result = LIST[Value]()
+
+            for part in reply.parts do
+                case part
+                when t: ReplyPart.TEXT then result.add(_text(t.text))
+                when c: ReplyPart.CALL then
+                    let block = Json.object()
+
+                    Json.set(block, "type", Json.of("tool_use"))
+                    Json.set(block, "id", Json.of(c.call.id))
+                    Json.set(block, "name", Json.of(c.call.tool))
+                    Json.set(block, "input", c.call.arguments)
+                    result.add(block)
+                when t: ReplyPart.THINKING then
+                esac
+            od
+
+            return result
+        si
+    si
+si
