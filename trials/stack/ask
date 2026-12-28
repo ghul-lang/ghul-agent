@@ -1,1 +1,1 @@
-Put a generic class STACK[T] in a new file src/stack.ghul, with the methods push(value: T) and pop() -> T, and the property is_empty: bool. Then use it in the program, so that it prints its arguments in reverse order, one on each line.
+Put a generic class STACK[T] in a new file src/stack.ghul, with a constructor that has no arguments, the methods push(value: T) and pop() -> T, and the property is_empty: bool. Then use it in the program, so that it prints its arguments in reverse order, one on each line.

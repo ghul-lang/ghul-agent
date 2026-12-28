@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs hostile commands in the sandbox, to see that each is denied.
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
-agent=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../command/out/native/ghul-agent")
-hostile=$(realpath "$(dirname "${BASH_SOURCE[0]}")/hostile/out/native/hostile")
+agent=$(realpath "../command/out/native/ghul-agent")
+hostile=$(realpath "hostile/out/native/hostile")
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 mkdir "$folder/own" "$folder/shown" "$folder/other"
@@ -38,6 +39,13 @@ denied() {
     if grep -q "ghul-agent:" "$folder/out"; then fail "$1 didn't start"; fi
     echo "ok - denies $1"
 }
+
+# The agent doesn't run anything on such a system, so there isn't a sandbox to test.
+sandboxed -- /bin/true
+if grep -q "the sandbox isn't supported on this system" "$folder/out"; then
+    ./skipped.sh "the sandbox"
+    exit 0
+fi
 
 allowed "writes in its own folder" -- /bin/sh -c "echo a > '$folder/own/a' && cat '$folder/own/a' && mv '$folder/own/a' '$folder/own/b' && rm '$folder/own/b'"
 allowed "reads what it can read" -- /bin/sh -c "cat '$folder/shown/open' && ls -a '$folder/shown'"
