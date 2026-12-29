@@ -25,8 +25,10 @@ namespace Agent is
 
             terminal.write_line(
                 TERMINAL_DISPLAY.GRAY,
-                "{agent.requests} requests, {agent.input_tokens} input tokens in the last one, {agent.output_tokens} output tokens, "
-                "{time.elapsed_milliseconds / 1000L} s")
+                "{agent.requests} requests, {agent.input_tokens} input tokens in the last one, {time.elapsed_milliseconds / 1000L} s\n"
+                "tokens: {agent.usage.uncached_tokens} input, {agent.usage.written_tokens} written to the cache, "
+                "{agent.usage.cached_tokens} read from the cache, {agent.usage.output_tokens} output"
+                "{if isa TurnResult.STOPPED(result) then " (without the stopped response)" else "" fi}")
 
             return isa TurnResult.FINISHED(result)
         si

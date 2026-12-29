@@ -15,7 +15,11 @@ USAGE: string =>
     "  --model <name>      the model's name (default)\n"
     "  --images            send pictures to the model. Without this, it only gets their size\n"
     "  --thinking          show the model's thinking\n"
-    "  --thinking-tokens <n>  the thinking budget for each response, in tokens\n\n"
+    "  --thinking-tokens <n>  the thinking budget for each response, in tokens\n"
+    "  --adaptive-thinking  let the model decide how much it thinks. The newest Claude models need this instead of a budget\n"
+    "  --max-output <n>    the most tokens in each response, with its thinking (16000)\n"
+    "  --effort <level>    the effort, such as medium\n"
+    "  --cache-prompt      ask the service to cache the prompt\n\n"
     "If the service needs an API key, set GHUL_AGENT_KEY to it."
 
 /// What the command line says.
@@ -30,6 +34,10 @@ class OPTIONS is
     accepts_images: bool
     shows_thinking: bool
     thinking_tokens: int?
+    has_adaptive_thinking: bool
+    max_output_tokens: int?
+    effort: string?
+    caches_prompt: bool
     request: string?
 
     /// Throws an `AgentException` if an option is wrong.
@@ -56,6 +64,10 @@ class OPTIONS is
                 request = name
             elif name =~ "--images" then
                 accepts_images = true
+            elif name =~ "--adaptive-thinking" then
+                has_adaptive_thinking = true
+            elif name =~ "--cache-prompt" then
+                caches_prompt = true
             elif name =~ "--thinking" then
                 shows_thinking = true
             else
@@ -69,6 +81,16 @@ class OPTIONS is
         od
     si
 
+    _number(name: string, value: string) -> int static is
+        let number = parse[int](value)
+
+        if !number? \/ number < 1 then
+            throw Agent.AgentException("{name} needs a number")
+        fi
+
+        return number
+    si
+
     _set(name: string, value: string) is
         case name
         when "--project" then project = value
@@ -78,14 +100,9 @@ class OPTIONS is
         when "--reference" then reference = value
         when "--address" then address = value
         when "--model" then model = value
-        when "--thinking-tokens" then
-            let number = parse[int](value)
-
-            if !number? \/ number < 1 then
-                throw Agent.AgentException("--thinking-tokens needs a number")
-            fi
-
-            thinking_tokens = number
+        when "--effort" then effort = value
+        when "--thinking-tokens" then thinking_tokens = _number(name, value)
+        when "--max-output" then max_output_tokens = _number(name, value)
         else throw Agent.AgentException("unknown option {name}")
         esac
     si
@@ -166,9 +183,15 @@ entry(args: string[]) -> Concurrency.Future[int] is
             Agent.AGENT(
                 Agent.GEMMA_MODEL(model), available, SystemPrompt.write(files.project, files.writable |> list(), available, guides), terminal)
 
+        agent.max_output_tokens = options.max_output_tokens ?? agent.max_output_tokens
+
         let chat = CHAT(agent, sources, terminal)
 
         model.thinking_tokens = options.thinking_tokens
+        model.has_adaptive_thinking = options.has_adaptive_thinking
+        model.summarizes_thinking = options.shows_thinking
+        model.effort = options.effort
+        model.caches_prompt = options.caches_prompt
         model.accepts_images = options.accepts_images
         Concurrency.detach(stop_on_interrupt(agent))
 

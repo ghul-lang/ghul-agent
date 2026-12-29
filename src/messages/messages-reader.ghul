@@ -18,6 +18,7 @@ namespace Agent is
         _stop_reason: string?
         _input: long
         _cached: long
+        _written: long
         _output: long
 
         init() is
@@ -106,7 +107,7 @@ namespace Agent is
                 RESPONSE(
                     [_to_block(i, _blocks[i]) for i in order] |> filter(p => p?) |> map(p => p!) |> list(),
                     _reason,
-                    USAGE(_input, _cached, _output),
+                    USAGE(_input, _cached, _written, _output),
                     MESSAGES_BLOCKS(order |> map(i => _blocks[i]) |> LIST()))
         si
 
@@ -116,6 +117,7 @@ namespace Agent is
             when "max_tokens" then StopReason.MAX_TOKENS
             when "pause_turn" then StopReason.PAUSED
             when "refusal" then StopReason.REFUSED
+            when "schema_enforcement_failed" then StopReason.SCHEMA_ENFORCEMENT_FAILED
             when "model_context_window_exceeded" then StopReason.CONTEXT_WINDOW_EXCEEDED
             else StopReason.FINISHED
             esac
@@ -226,8 +228,9 @@ namespace Agent is
                 if let value = Json.get(usage, name) then Json.as_long(value) else null fi
 
             if let input = number("input_tokens") then
-                _cached = number("cache_read_input_tokens") ?? 0L
-                _input = input + _cached + (number("cache_creation_input_tokens") ?? 0L)
+                _cached = number("cache_read_input_tokens") ?? _cached
+                _written = number("cache_creation_input_tokens") ?? _written
+                _input = input + _cached + _written
             fi
 
             _output = number("output_tokens") ?? _output

@@ -78,6 +78,20 @@ ghul-agent --write src "Add a comment to each function in src/clock.ghul"
 | `--images` | send pictures to the model. Use it only if the model accepts images |
 | `--thinking` | show the model's thinking |
 | `--thinking-tokens <n>` | set a thinking budget for each response, in tokens. Some services reject this |
+| `--max-output <n>` | set the most tokens that a response can have, including its thinking. The default is 16000 |
+| `--adaptive-thinking` | let the model decide how much it thinks. The newest Claude models need this instead of a budget |
+| `--effort <level>` | set the effort, such as `medium` |
+| `--cache-prompt` | ask the service to cache the prompt, so that the next request costs less |
+
+After each turn, the agent shows how many tokens the turn used. It counts the tokens that the service wrote to its prompt cache or read
+from it separately, because they have different prices.
+
+To use a Claude model, put your API key in the environment variable `GHUL_AGENT_KEY`, and set these options:
+
+```sh
+ghul-agent --write src --address https://api.anthropic.com --model claude-opus-5-6 \
+    --adaptive-thinking --effort medium --cache-prompt --images
+```
 
 The agent tells the model about the mistakes that models often make in ghūl. A small model needs more than that. Give it the
 examples from [ghul-agent-guide](https://github.com/ghul-lang/ghul-agent-guide), and let it look things up in
@@ -148,7 +162,7 @@ Name it in your `ghul-project.json`:
     "ghul-runtime": { "version": ">=64.7.0" },
     "ghul-agent": {
         "git": "https://github.com/ghul-lang/ghul-agent",
-        "version": ">=0.5.0"
+        "version": ">=0.6.0"
     }
 }
 ```
@@ -186,6 +200,9 @@ The files in `command/` implement the other traits for Linux. [ghūl OS](https:/
 `run_with_picture`.
 
 A model gets pictures only if you set `accepts_images` on `Agent.MESSAGES_MODEL`. If you don't, it gets the text of the result.
+
+`Agent.MESSAGES_MODEL` has more settings for the newest Claude models: `has_adaptive_thinking`, `summarizes_thinking`, `effort` and `caches_prompt`. Set them before
+the first turn, and don't change them during a conversation, because the service then can't use its prompt cache.
 
 If the model can be Gemma, use `Agent.GEMMA_MODEL(model)`. It wraps another model, and detects Gemma's malformed tool calls.
 

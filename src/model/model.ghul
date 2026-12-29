@@ -56,6 +56,9 @@ namespace Agent is
         /// The model wrote a tool call that its service couldn't parse, so it arrived as text. The agent drops the response and asks again.
         MALFORMED_TOOL_CALL,
 
+        /// The output doesn't match the schema of a tool, although the service enforces it. The agent drops the response and asks again.
+        SCHEMA_ENFORCEMENT_FAILED,
+
         /// A refusal.
         REFUSED,
 
@@ -91,6 +94,9 @@ namespace Agent is
     /// - original: the response as the model's service sent it, for the implementation of `Model` that made this. It can need that to
     ///   send the response back unchanged. It's null if it doesn't
     class RESPONSE(blocks: ResponseBlock[] public, stop_reason: StopReason public, usage: USAGE public, original: object? public) is
+        /// Whether an earlier message was edited after this response. A service can reject the thinking in it then, so it isn't sent back.
+        has_stale_thinking: bool public
+
         /// The tool calls in it, in order.
         calls: TOOL_CALL[] is
             let result = LIST[TOOL_CALL]()
@@ -109,6 +115,16 @@ namespace Agent is
     ///
     /// - input_tokens: the number in the request
     /// - cached_tokens: how many of those the service read from its prompt cache
+    /// - written_tokens: how many of those it wrote to its prompt cache
     /// - output_tokens: the number in the response
-    class USAGE(input_tokens: long public, cached_tokens: long public, output_tokens: long public);
+    class USAGE(input_tokens: long public, cached_tokens: long public, written_tokens: long public, output_tokens: long public) is
+        /// How many of the input tokens didn't have to do with the cache.
+        uncached_tokens: long => input_tokens - cached_tokens - written_tokens
+
+        /// The sum of this and the usage of another request.
+        plus(other: USAGE) -> USAGE =>
+            USAGE(
+                input_tokens + other.input_tokens, cached_tokens + other.cached_tokens, written_tokens + other.written_tokens,
+                output_tokens + other.output_tokens)
+    si
 si
