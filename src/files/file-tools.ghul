@@ -143,7 +143,7 @@ namespace Agent is
             "The text is plain, not a pattern, and upper and lower case are different."
         parameters: PARAMETER[] => [
             PARAMETER.text("text", "What to find. It's part of one line."),
-            PARAMETER.optional_text("path", "The folder. If you leave it out, it's the project's folder.")
+            PARAMETER.optional_text("path", "A folder or a file. If you leave it out, it's the project's folder.")
         ]
 
         run(arguments: ARGUMENTS) -> Future[string] is
@@ -160,7 +160,17 @@ namespace Agent is
             let files mut = 0
 
             // A directory that isn't there is a mistake, but one that can't be read further down is left out.
-            _sources.list(directories[0])
+            try
+                _sources.list(directories[0])
+            catch e: ToolException
+                if !_can_read(directories[0]) then
+                    throw e
+                fi
+
+                let is_all = _search(directories[0], text, found)
+
+                return Future.from_result(_result(found, if is_all then null else "there are more than {MAX_MATCHES}. Search for a longer text" fi))
+            yrt
 
             while next < directories.count do
                 let directory = directories[next]
@@ -189,6 +199,15 @@ namespace Agent is
             od
 
             return Future.from_result(_result(found, null))
+        si
+
+        _can_read(path: string) -> bool is
+            try
+                _sources.read(path)
+                return true
+            catch e: ToolException
+                return false
+            yrt
         si
 
         _entries(directory: string) -> DIRECTORY_ENTRY[] is
@@ -291,7 +310,7 @@ namespace Agent is
             let first = _line_at(content, at)
             let count = new_text.split('\n').count
 
-            return "done. The file now has:\n{_Lines.numbered(_Lines.of(result), first - 2, count + 4)}{await CHECK.report_after_change(path, _compiler)}"
+            return "done. The file now has:\n{_Lines.numbered(_Lines.of(result), first - 2, count + 4)}{await CHECK.report_after_change(path, false, _compiler)}"
         si
 
         _line_at(content: string, index: int) -> int => (content.substring(0, index) |> count(c => c == '\n')) + 1
@@ -337,7 +356,7 @@ namespace Agent is
             _Lines.check_not_numbered(path, text)
             _sources.create(path, text)
 
-            return "done{await CHECK.report_after_change(path, _compiler)}"
+            return "done{await CHECK.report_after_change(path, false, _compiler)}"
         si
     si
 
@@ -354,7 +373,7 @@ namespace Agent is
 
             _sources.delete(path)
 
-            return "done{await CHECK.report_after_change(path, _compiler)}"
+            return "done{await CHECK.report_after_change(path, true, _compiler)}"
         si
     si
 si

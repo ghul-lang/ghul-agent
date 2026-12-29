@@ -79,7 +79,12 @@ searches_text() is
     assert setup.run("search", "{{\"text\":\"note\",\"path\":\"{test_project.root}/notes\"}}") =~ "{test_project.root}/notes/note.txt:1: a note"
     tool_error(() => setup.run("search", "{{\"text\":\"secret\",\"path\":\"{test_project.root}/other\"}}"))
 
+    assert setup.run("search", "{{\"text\":\"sec\",\"path\":\"src/one.ghul\"}}") =~ "src/one.ghul:2: second"
+    assert setup.run("search", "{{\"text\":\"secret\",\"path\":\"src/one.ghul\"}}") =~ "nothing has that text"
+    tool_error(() => setup.run("search", "{{\"text\":\"sec\",\"path\":\"src/none.ghul\"}}"))
+
     test_project.put("project/many.txt", repeat("again\n", 60) |> string())
+    assert setup.run("search", "{{\"text\":\"again\",\"path\":\"many.txt\"}}").ends_with("(cut: there are more than 50. Search for a longer text)")
     assert setup.run("search", "{{\"text\":\"again\"}}").ends_with("(cut: there are more than 50. Search a smaller folder)")
 si
 
