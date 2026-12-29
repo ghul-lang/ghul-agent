@@ -1,56 +1,56 @@
 namespace Agent is
     use default
 
-    /// A turn of the conversation.
-    union Turn is
+    /// A message of the conversation.
+    union Message is
         /// The user, or the tools.
-        USER(parts: LIST[UserPart]);
+        USER(blocks: LIST[UserBlock]);
 
         /// The model.
-        MODEL(reply: WHOLE_REPLY);
+        ASSISTANT(response: RESPONSE);
     si
 
-    /// A part of a user turn.
-    union UserPart is
-        /// A user message.
+    /// A content block of a user message.
+    union UserBlock is
+        /// Text from the user.
         TEXT(text: string);
 
         /// A tool result. `id` is that of the tool call.
-        RESULT(id: string, result: TOOL_RESULT);
+        TOOL_RESULT(id: string, result: Agent.TOOL_RESULT);
     si
 
     /// The conversation history. It is append-only, so that prompt caching works, and because an API can reject a request whose
-    /// earlier turns were edited.
+    /// earlier messages were edited.
     class CONVERSATION is
-        _turns: LIST[Turn]
+        _messages: LIST[Message]
 
-        /// The turns, in order.
-        turns: Turn[] => _turns
+        /// The messages, in order.
+        messages: Message[] => _messages
 
         init() is
-            _turns = LIST[Turn]()
+            _messages = LIST[Message]()
         si
 
         /// Adds a user message.
-        add_text(text: string) => _add_from_user([UserPart.TEXT(text)])
+        add_text(text: string) => _add_from_user([UserBlock.TEXT(text)])
 
-        /// Adds the model's reply.
-        add_reply(reply: WHOLE_REPLY) => _turns.add(Turn.MODEL(reply))
+        /// Adds the model's response.
+        add_response(response: RESPONSE) => _messages.add(Message.ASSISTANT(response))
 
-        /// Adds tool results. All the results for one reply have to come together.
-        add_results(results: UserPart[]) => _add_from_user(results)
+        /// Adds tool results. All the results for one response have to come together.
+        add_results(results: UserBlock[]) => _add_from_user(results)
 
-        // If a request failed, the last turn is still the user's. User and model turns have to alternate, so this adds to it.
-        _add_from_user(parts: UserPart[]) is
-            if _turns.count > 0 then
-                if let last: Turn.USER = _turns[_turns.count - 1] then
-                    last.parts.add_range(parts)
+        // If a request failed, the last message is still the user's. User and assistant messages have to alternate, so this adds to it.
+        _add_from_user(blocks: UserBlock[]) is
+            if _messages.count > 0 then
+                if let last: Message.USER = _messages[_messages.count - 1] then
+                    last.blocks.add_range(blocks)
 
                     return
                 fi
             fi
 
-            _turns.add(Turn.USER(parts |> LIST()))
+            _messages.add(Message.USER(blocks |> LIST()))
         si
     si
 si

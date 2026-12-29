@@ -6,15 +6,15 @@ use Agent.TERMINAL_DISPLAY
 USAGE: string =>
     "usage: ghul-agent [options] [request]\n\n"
     "Without a request, it starts a conversation.\n\n"
-    "  --project <folder>  the project (the current folder)\n"
-    "  --write <folder>    a folder that the agent can change files in. You can repeat this\n"
-    "  --read <folder>     another folder that it can read. You can repeat this\n"
+    "  --project <directory>  the project (the current directory)\n"
+    "  --write <directory>  a directory that the agent can change files in. You can repeat this\n"
+    "  --read <directory>  another directory that it can read. You can repeat this\n"
     "  --guide <file>      append this file to the system prompt. You can repeat this\n"
     "  --reference <file>  add a tool that looks things up in this file\n"
     "  --address <url>     the model's service (http://localhost:8181)\n"
     "  --model <name>      the model's name (default)\n"
     "  --thinking          show the model's thinking\n"
-    "  --thinking-tokens <n>  the thinking budget for each reply, in tokens\n\n"
+    "  --thinking-tokens <n>  the thinking budget for each response, in tokens\n\n"
     "If the service needs an API key, set GHUL_AGENT_KEY to it."
 
 /// What the command line says.
@@ -169,7 +169,7 @@ entry(args: string[]) -> Concurrency.Future[int] is
         Concurrency.detach(stop_on_interrupt(agent))
 
         if let request = options.request then
-            return if await chat.turn(request) then 0 else 1 fi
+            return if await chat.run_turn(request) then 0 else 1 fi
         fi
 
         terminal.write_line(TERMINAL_DISPLAY.GRAY, "The project is {files.project}, and requests go to {options.address}.")

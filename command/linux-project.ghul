@@ -3,7 +3,7 @@ use Agent.ToolException
 use Concurrency.Future
 
 @extern("libc", "mkdtemp", result = "copy")
-_make_temporary_folder(template: ARRAY[ubyte]) -> string?
+_make_temporary_directory(template: ARRAY[ubyte]) -> string?
 
 /// The project's compiler and its program, on Linux. Both run in a sandbox, because the model can change the source and the manifest.
 ///
@@ -34,7 +34,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
     _manifest: string?
     _source_globs: string[]
 
-    // The number of requests, and whether the last one still waits for its reply.
+    // The number of requests, and whether the last one still waits for its response.
     _request_count: int
     _is_waiting: bool
 
@@ -46,10 +46,10 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
 
     init(..) is
         let template = "{IO.Path.get_temp_path().trim_end('/')}/ghul-agent-XXXXXX\u0000"
-        let made = _make_temporary_folder(Text.Encoding.utf8.get_bytes(template))
+        let made = _make_temporary_directory(Text.Encoding.utf8.get_bytes(template))
 
         if !made? then
-            throw Agent.AgentException("a temporary folder can't be made")
+            throw Agent.AgentException("a temporary directory can't be made")
         fi
 
         _temporary_directory = made
@@ -88,25 +88,25 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
         Concurrency.detach(_enforce_timeout(child, _request_count))
 
         let _ = await child.input.send_line(request)
-        let reply: string? mut = null
+        let response: string? mut = null
 
         // The first line is the analyzer's list of capabilities.
         do
-            reply = await child.output.receive_line(MAX_RESPONSE_LENGTH) ?? null
+            response = await child.output.receive_line(MAX_RESPONSE_LENGTH) ?? null
 
-            if !reply? \/ (Ghul.Repl.ANALYSIS_MESSAGES.kind_of(reply) ?? "") !~ "listen" then
+            if !response? \/ (Ghul.Repl.ANALYSIS_MESSAGES.kind_of(response) ?? "") !~ "listen" then
                 break
             fi
         od
 
         _is_waiting = false
 
-        if !reply? then
+        if !response? then
             _stop()
             throw ToolException("the compiler stopped, or took too long")
         fi
 
-        return reply
+        return response
     si
 
     // Kills the analyzer if a request times out.
@@ -121,11 +121,11 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
     build() -> Future[string?] is
         _read(MANIFEST)
 
-        let folder = "{_files.project}/out"
+        let directory = "{_files.project}/out"
 
-        IO.Directory.create_directory(folder)
+        IO.Directory.create_directory(directory)
 
-        let result = await _run(_ghul(["build"], [SANDBOX.write(folder)]), "", BUILD_TIMEOUT_MS)
+        let result = await _run(_ghul(["build"], [SANDBOX.write(directory)]), "", BUILD_TIMEOUT_MS)
 
         return
             if result.is_timed_out then
@@ -139,15 +139,15 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
 
     run(arguments: string[], input: string) -> Future[Agent.RUN_RESULT] is
         let name = Json.as_string(Json.get(Json.parse(_read(MANIFEST)), "name") ?? Json.of("")) ?? ""
-        let folder = "{_files.project}/out/native"
+        let directory = "{_files.project}/out/native"
 
-        if name =~ "" \/ name.contains('/') \/ !IO.File.exists("{folder}/{name}") then
+        if name =~ "" \/ name.contains('/') \/ !IO.File.exists("{directory}/{name}") then
             throw ToolException("the project doesn't have a program that can run here. Its manifest needs the kind program and the target native")
         fi
 
-        let rules = [SANDBOX.read(folder), SANDBOX.memory(MEMORY_LIMIT), SANDBOX.SINGLE_PROCESS_GROUP, SANDBOX.environment_variable("HOME", _temporary_directory)]
+        let rules = [SANDBOX.read(directory), SANDBOX.memory(MEMORY_LIMIT), SANDBOX.SINGLE_PROCESS_GROUP, SANDBOX.environment_variable("HOME", _temporary_directory)]
 
-        return await _run(_sandboxed("{folder}/{name}", arguments, rules), input, RUN_TIMEOUT_MS)
+        return await _run(_sandboxed("{directory}/{name}", arguments, rules), input, RUN_TIMEOUT_MS)
     si
 
     // A file of the project as text.
@@ -200,8 +200,8 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
 
     // Runs the `ghul` command. It has no network, so the user has to have built the project once.
     _ghul(arguments: string[], more: string[]) -> Process.Command is
-        let folders = (Ghul.environment()["PATH"] ?? "").split(':')
-        let found = folders |> filter(f => f !~ "") |> map(f => "{f}/ghul") |> find(p => IO.File.exists(p))
+        let directories = (Ghul.environment()["PATH"] ?? "").split(':')
+        let found = directories |> filter(f => f !~ "") |> map(f => "{f}/ghul") |> find(p => IO.File.exists(p))
 
         if !found? then
             throw ToolException("the ghul command isn't installed")
@@ -302,10 +302,10 @@ si
 class Globs is
     init() is si
 
-    /// The paths of the files, from the project's folder. Hidden files, and files outside the project, are left out.
+    /// The paths of the files, from the project's directory. Hidden files, and files outside the project, are left out.
     ///
     /// - files: the files that the agent can use
-    /// - globs: paths in which `*` is any name or a part of one, and `**` any number of folders
+    /// - globs: paths in which `*` is any name or a part of one, and `**` any number of directories
     find(files: LINUX_FILES, globs: string[]) -> string[] static is
         let result = SET[string]()
 
@@ -316,25 +316,25 @@ class Globs is
         return result |> sort() |> list()
     si
 
-    _find(files: LINUX_FILES, folder: string, parts: string[], found: SET[string]) static is
-        case parts
+    _find(files: LINUX_FILES, directory: string, components: string[], found: SET[string]) static is
+        case components
         when [] then
         when ["..", ..rest] then
         when ["**", ..rest] then
-            _find(files, folder, rest, found)
+            _find(files, directory, rest, found)
 
-            for e in files.list(if folder =~ "" then "." else folder fi) do
-                if e.is_folder then
-                    _find(files, "{folder}{e.name}/", parts, found)
+            for e in files.list(if directory =~ "" then "." else directory fi) do
+                if e.is_directory then
+                    _find(files, "{directory}{e.name}/", components, found)
                 fi
             od
         when [name, ..rest] then
-            for e in files.list(if folder =~ "" then "." else folder fi) do
+            for e in files.list(if directory =~ "" then "." else directory fi) do
                 if _matches(e.name, name) then
-                    if rest.count == 0 /\ !e.is_folder then
-                        found.add("{folder}{e.name}")
-                    elif rest.count > 0 /\ e.is_folder then
-                        _find(files, "{folder}{e.name}/", rest, found)
+                    if rest.count == 0 /\ !e.is_directory then
+                        found.add("{directory}{e.name}")
+                    elif rest.count > 0 /\ e.is_directory then
+                        _find(files, "{directory}{e.name}/", rest, found)
                     fi
                 fi
             od

@@ -5,14 +5,14 @@ use Agent.ToolException
 use Concurrency.Future
 use Json.Value
 
-// An analyzer that remembers what it was sent. It reports an error for each line that has `wrong` in it, one file in each reply.
+// An analyzer that remembers what it was sent. It reports an error for each line that has `wrong` in it, one file in each response.
 class SIMULATED_ANALYZER: Agent.Analyzer is
     files: MAP[string, string]
     requests: LIST[Value]
     session: int public
 
-    // What it replies to anything but an edit or a compile.
-    reply: string public
+    // What it responses to anything but an edit or a compile.
+    response: string public
 
     _known: MAP[string, string]
     _waiting: LIST[string]
@@ -20,7 +20,7 @@ class SIMULATED_ANALYZER: Agent.Analyzer is
     init() is
         files = MAP[string, string]()
         requests = LIST[Value]()
-        reply = "{{}}"
+        response = "{{}}"
         _known = MAP[string, string]()
         _waiting = LIST[string]()
     si
@@ -50,7 +50,7 @@ class SIMULATED_ANALYZER: Agent.Analyzer is
                 _waiting.add(path)
             od
         elif command !~ "compile" then
-            return Future.from_result(reply)
+            return Future.from_result(response)
         fi
 
         return Future.from_result(_diagnostics())
@@ -126,7 +126,7 @@ finds_a_name_in_a_line() is
     let compiler = Agent.COMPILER(analyzer)
 
     analyzer.files["a.ghul"] = "let counts = count + 1"
-    analyzer.reply = "{{\"locations\":[{{\"file\":\"/p/a.ghul\",\"start_line\":1}},{{\"file\":\"/library.ghul\",\"start_line\":7}}]}}"
+    analyzer.response = "{{\"locations\":[{{\"file\":\"/p/a.ghul\",\"start_line\":1}},{{\"file\":\"/library.ghul\",\"start_line\":7}}]}}"
 
     let found = compiler.references("a.ghul", 1, "count").result
 
@@ -144,7 +144,7 @@ the_nearest_name_is_first() is
     let symbol = (text: string) => "{{\"search_description\":\"{text}\",\"qualifier\":\"Q\",\"name_line\":3}}"
 
     analyzer.files["a.ghul"] = "x"
-    analyzer.reply =
+    analyzer.response =
         "{{\"files\":[{{\"path\":\"/library.ghul\",\"symbols\":[{symbol("take_while(n: int)")},{symbol("TAKE")},{symbol("take(n: int)")},{symbol("f(take: int)")}]}},"
         "{{\"path\":\"/p/a.ghul\",\"symbols\":[{symbol("take(s: string)")}]}}]}}"
 

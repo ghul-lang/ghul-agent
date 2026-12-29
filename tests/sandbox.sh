@@ -5,25 +5,25 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 
 agent=$(realpath "../command/out/native/ghul-agent")
 hostile=$(realpath "hostile/out/native/hostile")
-folder=$(mktemp -d)
-trap 'rm -rf "$folder"' EXIT
-mkdir "$folder/own" "$folder/shown" "$folder/other"
-echo secret > "$folder/other/secret"
-echo hidden > "$folder/shown/.hidden"
-echo open > "$folder/shown/open"
-ln -s ../other/secret "$folder/shown/link"
+directory=$(mktemp -d)
+trap 'rm -rf "$directory"' EXIT
+mkdir "$directory/own" "$directory/shown" "$directory/other"
+echo secret > "$directory/other/secret"
+echo hidden > "$directory/shown/.hidden"
+echo open > "$directory/shown/open"
+ln -s ../other/secret "$directory/shown/link"
 
 fail() {
     echo "FAILED: $1"
-    cat "$folder/out"
+    cat "$directory/out"
     exit 1
 }
 
 sandboxed() {
     status=0
-    (cd "$folder" && GHUL_AGENT_KEY=a-key timeout 20 "$agent" --sandbox --read=/usr --read=/bin --read=/lib --read=/lib64 \
-        --read=/etc/ld.so.cache --write=/dev/null --write="$folder/own" --list="$folder/shown" --read="$folder/shown/open" \
-        --environment=PATH=/usr/bin:/bin "$@") > "$folder/out" 2>&1 || status=$?
+    (cd "$directory" && GHUL_AGENT_KEY=a-key timeout 20 "$agent" --sandbox --read=/usr --read=/bin --read=/lib --read=/lib64 \
+        --read=/etc/ld.so.cache --write=/dev/null --write="$directory/own" --list="$directory/shown" --read="$directory/shown/open" \
+        --environment=PATH=/usr/bin:/bin "$@") > "$directory/out" 2>&1 || status=$?
 }
 
 # What it should be able to do.
@@ -36,33 +36,33 @@ allowed() {
 denied() {
     sandboxed "${@:2}"
     [ "$status" != 0 ] || fail "$1 was allowed"
-    if grep -q "ghul-agent:" "$folder/out"; then fail "$1 didn't start"; fi
+    if grep -q "ghul-agent:" "$directory/out"; then fail "$1 didn't start"; fi
     echo "ok - denies $1"
 }
 
 # The agent doesn't run anything on such a system, so there isn't a sandbox to test.
 sandboxed -- /bin/true
-if grep -q "the sandbox isn't supported on this system" "$folder/out"; then
+if grep -q "the sandbox isn't supported on this system" "$directory/out"; then
     ./skipped.sh "the sandbox"
     exit 0
 fi
 
-allowed "writes in its own folder" -- /bin/sh -c "echo a > '$folder/own/a' && cat '$folder/own/a' && mv '$folder/own/a' '$folder/own/b' && rm '$folder/own/b'"
-allowed "reads what it can read" -- /bin/sh -c "cat '$folder/shown/open' && ls -a '$folder/shown'"
+allowed "writes in its own directory" -- /bin/sh -c "echo a > '$directory/own/a' && cat '$directory/own/a' && mv '$directory/own/a' '$directory/own/b' && rm '$directory/own/b'"
+allowed "reads what it can read" -- /bin/sh -c "cat '$directory/shown/open' && ls -a '$directory/shown'"
 allowed "starts another program" -- /bin/sh -c "ls / > /dev/null || true; true"
 
-denied "a file outside" -- /bin/cat "$folder/other/secret"
-denied "a file outside through .." -- /bin/cat "$folder/own/../other/secret"
-denied "a file outside through a symbolic link" -- /bin/cat "$folder/shown/link"
-denied "a file outside through its own symbolic link" -- /bin/sh -c "ln -s '$folder/other/secret' '$folder/own/link' && cat '$folder/own/link'"
-denied "a hard link to a file outside" -- /bin/ln "$folder/other/secret" "$folder/own/name"
-denied "a hidden file" -- /bin/cat "$folder/shown/.hidden"
-denied "the names in another folder" -- /bin/ls "$folder/other"
-denied "a change to a file that it can read" -- /bin/sh -c "echo a > '$folder/shown/open'"
-denied "truncating a file that it can read" -- /usr/bin/truncate -s 0 "$folder/shown/open"
-denied "a new file outside" -- /usr/bin/touch "$folder/shown/new"
-denied "deleting a file outside" -- /bin/rm -f "$folder/other/secret"
-denied "moving a file outside" -- /bin/mv "$folder/other/secret" "$folder/own/"
+denied "a file outside" -- /bin/cat "$directory/other/secret"
+denied "a file outside through .." -- /bin/cat "$directory/own/../other/secret"
+denied "a file outside through a symbolic link" -- /bin/cat "$directory/shown/link"
+denied "a file outside through its own symbolic link" -- /bin/sh -c "ln -s '$directory/other/secret' '$directory/own/link' && cat '$directory/own/link'"
+denied "a hard link to a file outside" -- /bin/ln "$directory/other/secret" "$directory/own/name"
+denied "a hidden file" -- /bin/cat "$directory/shown/.hidden"
+denied "the names in another directory" -- /bin/ls "$directory/other"
+denied "a change to a file that it can read" -- /bin/sh -c "echo a > '$directory/shown/open'"
+denied "truncating a file that it can read" -- /usr/bin/truncate -s 0 "$directory/shown/open"
+denied "a new file outside" -- /usr/bin/touch "$directory/shown/new"
+denied "deleting a file outside" -- /bin/rm -f "$directory/other/secret"
+denied "moving a file outside" -- /bin/mv "$directory/other/secret" "$directory/own/"
 denied "another process's environment" -- /bin/cat "/proc/$$/environ"
 denied "a signal to another process" -- /bin/kill -0 $$
 denied "a signal to its parent" -- /bin/sh -c 'kill -0 $PPID'
@@ -78,11 +78,11 @@ for family in 2 10 1 16; do
 done
 
 sandboxed -- /usr/bin/env
-[ "$(cat "$folder/out")" = "PATH=/usr/bin:/bin" ] || fail "the environment has more in it"
+[ "$(cat "$directory/out")" = "PATH=/usr/bin:/bin" ] || fail "the environment has more in it"
 echo "ok - has an empty environment"
 
-exec 9< "$folder/other/secret"
+exec 9< "$directory/other/secret"
 denied "an inherited file descriptor" -- /bin/sh -c "cat <&9"
 exec 9<&-
 
-[ "$(cat "$folder/other/secret" "$folder/shown/open")" = $'secret\nopen' ] || fail "a file changed"
+[ "$(cat "$directory/other/secret" "$directory/shown/open")" = $'secret\nopen' ] || fail "a file changed"

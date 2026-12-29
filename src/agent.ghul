@@ -3,8 +3,8 @@ namespace Agent is
     use Concurrency.Future
 
     /// How a turn ended.
-    union Ending is
-        /// The model finished its reply.
+    union TurnResult is
+        /// The model finished its response.
         FINISHED;
 
         /// The user stopped it.
@@ -14,8 +14,8 @@ namespace Agent is
         FAILED(reason: string);
     si
 
-    /// A coding agent. It runs the agent loop: it sends the conversation to a model, runs the tool calls in the reply, and retries
-    /// until a reply doesn't have any.
+    /// A coding agent. It runs the agent loop: it sends the conversation to a model, runs the tool calls in the response, and retries
+    /// until a response doesn't have any.
     ///
     /// - model: where requests go
     /// - tools: what the model can do
@@ -25,7 +25,7 @@ namespace Agent is
         // How often the same tool call can fail in one turn.
         MAX_TOOL_CALL_FAILURES: int static => 3
 
-        // How often the agent retries in one turn after a reply with a malformed tool call.
+        // How often the agent retries in one turn after a response with a malformed tool call.
         MAX_RETRIES: int static => 3
 
         _model
@@ -34,14 +34,14 @@ namespace Agent is
         _display
         _conversation: CONVERSATION
 
-        // The reply that is arriving, which `stop` closes.
-        _reply: Reply?
+        // The current response stream, which `stop` closes.
+        _stream: ResponseStream?
         _is_stopped: bool
 
         // How often each tool call has failed in this turn: the tool's name, and its arguments as JSON.
         _failures: MAP[(tool: string, arguments: string), int]
 
-        /// The limit on output tokens for each reply.
+        /// The limit on output tokens for each response.
         max_output_tokens: int public
 
         /// The limit on requests in one turn.
@@ -73,10 +73,10 @@ namespace Agent is
             _conversation.add_text(text)
         si
 
-        /// Does one turn. Await it before you start the next.
+        /// Runs a turn, and returns how it ended. Await it before you start the next one.
         ///
-        /// - text: what the user asks for
-        ask(text: string) -> Future[Ending] is
+        /// - prompt: what the user asks for
+        run_turn(prompt: string) -> Future[TurnResult] is
             assert !is_busy
 
             is_busy = true
@@ -86,117 +86,117 @@ namespace Agent is
             output_tokens = 0L
 
             try
-                _conversation.add_text(text)
+                _conversation.add_text(prompt)
 
-                return await _turn()
+                return await _run_requests()
             catch e: AgentException
-                return if _is_stopped then Ending.STOPPED else Ending.FAILED(e.message) fi
+                return if _is_stopped then TurnResult.STOPPED else TurnResult.FAILED(e.message) fi
             finally
                 is_busy = false
             yrt
         si
 
-        /// Cancels the turn. A partial reply is dropped, and a tool that is running finishes first.
+        /// Cancels the turn. A partial response is dropped, and a tool that is running finishes first.
         stop() is
             if is_busy then
                 _is_stopped = true
-                _reply?.dispose()
+                _stream?.dispose()
             fi
         si
 
-        _turn() -> Future[Ending] is
+        _run_requests() -> Future[TurnResult] is
             let retries mut = 0
 
             while requests < max_requests do
                 requests = requests + 1
 
-                let reply = await _receive()
+                let response = await _receive()
 
-                if !reply? then
-                    return Ending.STOPPED
+                if !response? then
+                    return TurnResult.STOPPED
                 fi
 
-                let calls = reply.calls
+                let calls = response.calls
 
-                if reply.reason == StopReason.DECLINED then
-                    return Ending.FAILED("the model declined to go on")
-                elif reply.parts.count == 0 /\ reply.reason != StopReason.PAUSED then
-                    return Ending.FAILED("the model's reply was empty")
+                if response.stop_reason == StopReason.REFUSED then
+                    return TurnResult.FAILED("the model refused the request")
+                elif response.blocks.count == 0 /\ response.stop_reason != StopReason.PAUSED then
+                    return TurnResult.FAILED("the model's response was empty")
                 fi
 
-                if reply.reason == StopReason.MALFORMED_CALL then
+                if response.stop_reason == StopReason.MALFORMED_TOOL_CALL then
                     if retries == MAX_RETRIES then
-                        return Ending.FAILED("the model keeps writing its tool calls as text")
+                        return TurnResult.FAILED("the model keeps writing malformed tool calls")
                     fi
 
-                    // The model would copy its mistake if the reply were in the conversation.
+                    // The model would copy its mistake if the response were in the conversation.
                     retries = retries + 1
-                    _display.write("\n")
+                    _display.write_text("\n")
                     continue
                 fi
 
-                _conversation.add_reply(reply)
+                _conversation.add_response(response)
 
                 if calls.count > 0 then
-                    // A truncated reply can have an incomplete tool call, so none of them run. Every tool call needs a result, though.
-                    _conversation.add_results(await _run(calls, reply.reason == StopReason.CALLS))
+                    // A truncated response can have an incomplete tool call, so none of them run. Every tool call needs a result, though.
+                    _conversation.add_results(await _run(calls, response.stop_reason == StopReason.TOOL_CALLS))
 
                     if _is_stopped then
-                        return Ending.STOPPED
+                        return TurnResult.STOPPED
                     elif _failures.values |> any(n => n >= MAX_TOOL_CALL_FAILURES) then
-                        return Ending.FAILED("the model repeated a call that fails")
+                        return TurnResult.FAILED("the model repeated a tool call that fails")
                     fi
                 fi
 
-                if reply.reason == StopReason.TOO_LONG then
-                    return Ending.FAILED("the conversation is too long for the model, so start a new one")
+                if response.stop_reason == StopReason.CONTEXT_WINDOW_EXCEEDED then
+                    return TurnResult.FAILED("the conversation doesn't fit in the model's context window, so start a new one")
                 elif calls.count == 0 then
-                    case reply.reason
-                    when StopReason.CUT_OFF then
-                        return Ending.FAILED("the reply was cut off, because it reached {max_output_tokens} tokens")
+                    case response.stop_reason
+                    when StopReason.MAX_TOKENS then
+                        return TurnResult.FAILED("the response was truncated, because it reached the limit of {max_output_tokens} output tokens")
                     when StopReason.PAUSED then
                     else
-                        return Ending.FINISHED
+                        return TurnResult.FINISHED
                     esac
                 fi
             od
 
-            return Ending.FAILED("this turn has made {max_requests} requests, which is the most that it can")
+            return TurnResult.FAILED("this turn has made {max_requests} requests, which is the maximum")
         si
 
         // Returns null if the user stopped it.
-        _receive() -> Future[WHOLE_REPLY?] is
-            let reply = use await _model.send(REQUEST(_system_prompt, _tools, _conversation.turns, max_output_tokens))
+        _receive() -> Future[RESPONSE?] is
+            let stream = use await _model.send(REQUEST(_system_prompt, _tools, _conversation.messages, max_output_tokens))
 
-            _reply = reply
+            _stream = stream
 
             try
                 while !_is_stopped do
-                    let event = await reply.next()
+                    let event = await stream.next()
 
                     if _is_stopped then
                         return null
                     fi
 
                     case event
-                    when t: ReplyEvent.TEXT then _display.write(t.text)
-                    when t: ReplyEvent.THINKING then _display.think(t.text)
-                    when e: ReplyEvent.END then
-                        input_tokens = e.reply.usage.input_tokens
-                        output_tokens = output_tokens + e.reply.usage.output_tokens
+                    when t: ResponseEvent.TEXT then _display.write_text(t.text)
+                    when t: ResponseEvent.THINKING then _display.write_thinking(t.text)
+                    when e: ResponseEvent.END then
+                        input_tokens = e.response.usage.input_tokens
+                        output_tokens = output_tokens + e.response.usage.output_tokens
 
-                        return e.reply
+                        return e.response
                     esac
                 od
 
                 return null
             finally
-                _reply = null
+                _stream = null
             yrt
         si
 
-        _run(calls: TOOL_CALL[], is_whole: bool) -> Future[UserPart[]] is
-            let results = LIST[UserPart]()
+        _run(calls: TOOL_CALL[], is_whole: bool) -> Future[UserBlock[]] is
+            let results = LIST[UserBlock]()
 
             for call in calls do
                 let result =
@@ -216,7 +216,7 @@ namespace Agent is
                     _failures[key] = (if _failures.contains_key(key) then _failures[key] else 0 fi) + 1
                 fi
 
-                results.add(UserPart.RESULT(call.id, result))
+                results.add(UserBlock.TOOL_RESULT(call.id, result))
             od
 
             return results
@@ -225,11 +225,11 @@ namespace Agent is
         _call(call: TOOL_CALL) -> Future[TOOL_RESULT] is
             let arguments = ARGUMENTS(call.arguments)
 
-            _display.call(call.tool, (_tools |> find(t => t.name =~ call.tool))?.summarize(arguments) ?? "")
+            _display.start_tool_call(call.tool, (_tools |> find(t => t.name =~ call.tool))?.summarize(arguments) ?? "")
 
             let result = await _result(call.tool, arguments)
 
-            _display.finish(result)
+            _display.finish_tool_call(result)
 
             return result
         si

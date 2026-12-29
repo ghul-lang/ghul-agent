@@ -13,7 +13,7 @@ class HTTP_TRANSPORT(address: string, key: string?): Agent.Transport is
     _address
     _key
 
-    send(request: string) -> Future[Result[Agent.TransportReply, IO.Error]] is
+    send(request: string) -> Future[Result[Agent.TransportResponse, IO.Error]] is
         let message = Net.Http.Request("{_address.trim_end('/')}/v1/messages")
 
         message.method = "POST"
@@ -28,11 +28,11 @@ class HTTP_TRANSPORT(address: string, key: string?): Agent.Transport is
             message.headers.set("x-api-key", _key)
         fi
 
-        return await Net.Http.open(message) &|> HTTP_REPLY()
+        return await Net.Http.open(message) &|> HTTP_RESPONSE()
     si
 si
 
-class HTTP_REPLY(response: Net.Http.IncomingResponse): Agent.TransportReply is
+class HTTP_RESPONSE(response: Net.Http.IncomingResponse): Agent.TransportResponse is
     _response
 
     status: int => _response.status

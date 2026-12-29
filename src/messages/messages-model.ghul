@@ -12,35 +12,35 @@ namespace Agent is
         _transport
         _name
 
-        /// The thinking budget for each reply, in tokens, or null for the API's default. A small local model can think for
+        /// The thinking budget for each response, in tokens, or null for the API's default. A small local model can think for
         /// minutes without one. The newest Claude models reject a request that sets it.
         thinking_tokens: int? public
 
-        send(request: REQUEST) -> Future[Reply] is
+        send(request: REQUEST) -> Future[ResponseStream] is
             let sent = await _transport.send(MessagesWriter.write(_name, thinking_tokens, request))
 
-            if let failed: Result.ERROR[TransportReply, IO.Error] = sent then
+            if let failed: Result.ERROR[TransportResponse, IO.Error] = sent then
                 throw AgentException("the model can't be reached: {failed.error}")
             fi
 
-            let reply = sent!
+            let response = sent!
 
-            if reply.status != 200 then
-                let report = await _read_all(reply)
+            if response.status != 200 then
+                let report = await _read_all(response)
 
-                reply.dispose()
+                response.dispose()
 
-                throw AgentException("the model's service refused the request: {_message_in(report) ?? "status {reply.status}"}")
+                throw AgentException("the model's service refused the request: {_message_in(report) ?? "status {response.status}"}")
             fi
 
-            return MESSAGES_REPLY(reply)
+            return MESSAGES_STREAM(response)
         si
 
-        _read_all(reply: TransportReply) -> Future[string] is
+        _read_all(response: TransportResponse) -> Future[string] is
             let bytes = LIST[ubyte]()
 
             while bytes.count < 100_000 do
-                let result = await reply.read()
+                let result = await response.read()
 
                 if let ok: Result.OK[ubyte[]?, IO.Error] = result /\ ok.value? then
                     bytes.add_range(ok.value)
@@ -61,21 +61,21 @@ namespace Agent is
         si
     si
 
-    class MESSAGES_REPLY(reply: TransportReply): Reply is
-        _reply
+    class MESSAGES_STREAM(response: TransportResponse): ResponseStream is
+        _response
         _events: SSE_PARSER
         _reader: MESSAGES_READER
-        _pending: Collections.QUEUE[ReplyEvent]
+        _pending: Collections.QUEUE[ResponseEvent]
 
         init(..) is
             _events = SSE_PARSER()
             _reader = MESSAGES_READER()
-            _pending = Collections.QUEUE[ReplyEvent]()
+            _pending = Collections.QUEUE[ResponseEvent]()
         si
 
-        next() -> Future[ReplyEvent] is
+        next() -> Future[ResponseEvent] is
             while _pending.count == 0 do
-                let result = await _reply.read()
+                let result = await _response.read()
 
                 if let failed: Result.ERROR[ubyte[]?, IO.Error] = result then
                     throw AgentException("the connection to the model was lost: {failed.error}")
@@ -84,7 +84,7 @@ namespace Agent is
                 let bytes = result!
 
                 if !bytes? then
-                    throw AgentException("the model's reply ended early")
+                    throw AgentException("the model's response ended early")
                 fi
 
                 for data in _events.parse(bytes) do
@@ -97,7 +97,7 @@ namespace Agent is
             return _pending.dequeue()
         si
 
-        dispose() => _reply.dispose()
+        dispose() => _response.dispose()
     si
 
     /// Serializes requests for the Messages API.
@@ -124,7 +124,7 @@ namespace Agent is
 
             Json.set(result, "system", Json.of(request.system_prompt))
             Json.set(result, "tools", Json.array([_tool(t) for t in request.tools]))
-            Json.set(result, "messages", Json.array([_turn(t) for t in request.turns]))
+            Json.set(result, "messages", Json.array([_message(m) for m in request.messages]))
 
             return Json.write(result)
         si
@@ -141,10 +141,10 @@ namespace Agent is
             return result
         si
 
-        _turn(turn: Turn) -> Value static =>
-            case turn
-            when u: Turn.USER then _message("user", [_user_block(p) for p in u.parts])
-            when m: Turn.MODEL then _message("assistant", _reply_blocks(m.reply))
+        _message(message: Message) -> Value static =>
+            case message
+            when u: Message.USER then _message("user", [_user_block(p) for p in u.blocks])
+            when a: Message.ASSISTANT then _message("assistant", _response_blocks(a.response))
             esac
 
         _message(role: string, blocks: Value[]) -> Value static is
@@ -156,10 +156,10 @@ namespace Agent is
             return result
         si
 
-        _user_block(part: UserPart) -> Value static =>
-            case part
-            when t: UserPart.TEXT then _text(t.text)
-            when r: UserPart.RESULT then _result(r.id, r.result)
+        _user_block(block: UserBlock) -> Value static =>
+            case block
+            when t: UserBlock.TEXT then _text(t.text)
+            when r: UserBlock.TOOL_RESULT then _result(r.id, r.result)
             esac
 
         _text(text: string) -> Value static is
@@ -185,27 +185,27 @@ namespace Agent is
             return result
         si
 
-        // A reply that came in this format goes back as it was. One from elsewhere goes without its thinking blocks, because a service
+        // A response that came in this format goes back as it was. One from elsewhere goes without its thinking blocks, because a service
         // accepts only those of its own models.
-        _reply_blocks(reply: WHOLE_REPLY) -> Value[] static is
-            if let original: MESSAGES_BLOCKS = reply.original then
+        _response_blocks(response: RESPONSE) -> Value[] static is
+            if let original: MESSAGES_BLOCKS = response.original then
                 return original.blocks
             fi
 
             let result = LIST[Value]()
 
-            for part in reply.parts do
-                case part
-                when t: ReplyPart.TEXT then result.add(_text(t.text))
-                when c: ReplyPart.CALL then
-                    let block = Json.object()
+            for block in response.blocks do
+                case block
+                when t: ResponseBlock.TEXT then result.add(_text(t.text))
+                when c: ResponseBlock.TOOL_CALL then
+                    let value = Json.object()
 
-                    Json.set(block, "type", Json.of("tool_use"))
-                    Json.set(block, "id", Json.of(c.call.id))
-                    Json.set(block, "name", Json.of(c.call.tool))
-                    Json.set(block, "input", c.call.arguments)
-                    result.add(block)
-                when t: ReplyPart.THINKING then
+                    Json.set(value, "type", Json.of("tool_use"))
+                    Json.set(value, "id", Json.of(c.call.id))
+                    Json.set(value, "name", Json.of(c.call.tool))
+                    Json.set(value, "input", c.call.arguments)
+                    result.add(value)
+                when t: ResponseBlock.THINKING then
                 esac
             od
 

@@ -3,9 +3,9 @@ use Concurrency.Future
 use Ghul.Result
 use Json.Value
 
-// Plays back what a service sends, cut into pieces of a size.
-class SIMULATED_TRANSPORT(replies: (status: int, text: string)[], size: int): Agent.Transport is
-    _replies
+// Plays back what a service sends, split into pieces of a size.
+class SIMULATED_TRANSPORT(responses: (status: int, text: string)[], size: int): Agent.Transport is
+    _responses
     _size
 
     requests: LIST[Value]
@@ -18,21 +18,21 @@ class SIMULATED_TRANSPORT(replies: (status: int, text: string)[], size: int): Ag
         on_read = () is si
     si
 
-    send(request: string) -> Future[Result[Agent.TransportReply, IO.Error]] is
+    send(request: string) -> Future[Result[Agent.TransportResponse, IO.Error]] is
         requests.add(Json.parse(request))
 
-        if requests.count > _replies.count then
-            return Future.from_result[Result[Agent.TransportReply, IO.Error]](Result.ERROR(IO.Error.CLOSED))
+        if requests.count > _responses.count then
+            return Future.from_result[Result[Agent.TransportResponse, IO.Error]](Result.ERROR(IO.Error.CLOSED))
         fi
 
-        let reply = _replies[requests.count - 1]
-        let bytes = Text.Encoding.utf8.get_bytes(reply.text)
+        let response = _responses[requests.count - 1]
+        let bytes = Text.Encoding.utf8.get_bytes(response.text)
 
-        return Future.from_result[Result[Agent.TransportReply, IO.Error]](Result.OK(SIMULATED_BYTES(reply.status, bytes, _size, on_read)))
+        return Future.from_result[Result[Agent.TransportResponse, IO.Error]](Result.OK(SIMULATED_RESPONSE(response.status, bytes, _size, on_read)))
     si
 si
 
-class SIMULATED_BYTES(status: int public, bytes: ARRAY[ubyte], size: int, on_read: () -> void): Agent.TransportReply is
+class SIMULATED_RESPONSE(status: int public, bytes: ARRAY[ubyte], size: int, on_read: () -> void): Agent.TransportResponse is
     _bytes
     _size
     _on_read
@@ -62,7 +62,7 @@ class SIMULATED_BYTES(status: int public, bytes: ARRAY[ubyte], size: int, on_rea
     si
 si
 
-// Writes the events of a reply as a service does.
+// Writes the events of a response as a service does.
 class STREAM_BUILDER is
     _text: Text.StringBuilder
     _count: int
@@ -131,23 +131,23 @@ class RECORDING_DISPLAY: Agent.Display is
         changes = LIST[Agent.FILE_CHANGE]()
     si
 
-    write(text: string) => self.text.append(text)
-    think(text: string) => thinking.append(text)
-    call(tool: string, summary: string) => calls.add("{tool} {summary}")
-    finish(result: Agent.TOOL_RESULT) is si
-    show(change: Agent.FILE_CHANGE) => changes.add(change)
+    write_text(text: string) => self.text.append(text)
+    write_thinking(text: string) => thinking.append(text)
+    start_tool_call(tool: string, summary: string) => calls.add("{tool} {summary}")
+    finish_tool_call(result: Agent.TOOL_RESULT) is si
+    show_change(change: Agent.FILE_CHANGE) => changes.add(change)
 si
 
-// A folder for one test, with a project in it and something outside the project.
+// A directory for one test, with a project in it and something outside the project.
 class TEST_PROJECT: Ghul.Disposable is
-    _place: string
+    _temporary_file: string
 
     root: string
     project: string => "{root}/project"
 
     init() is
-        _place = IO.Path.get_temp_file_name()
-        root = "{_place}.agent"
+        _temporary_file = IO.Path.get_temp_file_name()
+        root = "{_temporary_file}.agent"
         put("project/src/one.ghul", "first\nsecond\nthird\n")
         put("project/readme.md", "about\n")
         put("project/.env", "KEY=secret\n")
@@ -174,7 +174,7 @@ class TEST_PROJECT: Ghul.Disposable is
 
     dispose() is
         IO.Directory.delete(root, true)
-        IO.File.delete(_place)
+        IO.File.delete(_temporary_file)
     si
 si
 
@@ -189,44 +189,44 @@ _make_pipe(path: string, mode: uint) -> int
 
 text_bytes(text: string) -> ubyte[] => Text.Encoding.utf8.get_bytes(text)
 
-// A model without a format: it gives the library's own types. It plays back replies, or fails if there isn't another one.
-class SIMULATED_MODEL(replies: Agent.WHOLE_REPLY[]): Agent.Model is
-    _replies
+// A model without a format: it gives the library's own types. It plays back responses, or fails if there isn't another one.
+class SIMULATED_MODEL(responses: Agent.RESPONSE[]): Agent.Model is
+    _responses
 
-    // The number of turns in each request.
+    // The number of messages in each request.
     requests: LIST[int]
 
-    // The turns of the last request.
-    turns: Agent.Turn[]
+    // The messages of the last request.
+    messages: Agent.Message[]
 
     // Called before each event.
     on_next: () -> void public
 
     init(..) is
         requests = LIST[int]()
-        turns = []
+        messages = []
         on_next = () is si
     si
 
-    send(request: Agent.REQUEST) -> Future[Agent.Reply] is
-        turns = request.turns
-        requests.add(turns.count)
+    send(request: Agent.REQUEST) -> Future[Agent.ResponseStream] is
+        messages = request.messages
+        requests.add(messages.count)
 
-        if requests.count > _replies.count then
-            throw Agent.AgentException("there isn't another reply")
+        if requests.count > _responses.count then
+            throw Agent.AgentException("there isn't another response")
         fi
 
-        return SIMULATED_REPLY(_replies[requests.count - 1], on_next)
+        return SIMULATED_STREAM(_responses[requests.count - 1], on_next)
     si
 si
 
-class SIMULATED_REPLY(reply: Agent.WHOLE_REPLY, on_next: () -> void): Agent.Reply is
-    _reply
+class SIMULATED_STREAM(response: Agent.RESPONSE, on_next: () -> void): Agent.ResponseStream is
+    _response
     _on_next
     _next: int
     _is_disposed: bool
 
-    next() -> Future[Agent.ReplyEvent] is
+    next() -> Future[Agent.ResponseEvent] is
         _on_next()
 
         if _is_disposed then
@@ -235,15 +235,15 @@ class SIMULATED_REPLY(reply: Agent.WHOLE_REPLY, on_next: () -> void): Agent.Repl
 
         _next = _next + 1
 
-        if _next > _reply.parts.count then
-            return Agent.ReplyEvent.END(_reply)
+        if _next > _response.blocks.count then
+            return Agent.ResponseEvent.END(_response)
         fi
 
         return
-            case _reply.parts[_next - 1]
-            when t: Agent.ReplyPart.TEXT then Agent.ReplyEvent.TEXT(t.text)
-            when t: Agent.ReplyPart.THINKING then Agent.ReplyEvent.THINKING(t.text)
-            when c: Agent.ReplyPart.CALL then Agent.ReplyEvent.TEXT("")
+            case _response.blocks[_next - 1]
+            when t: Agent.ResponseBlock.TEXT then Agent.ResponseEvent.TEXT(t.text)
+            when t: Agent.ResponseBlock.THINKING then Agent.ResponseEvent.THINKING(t.text)
+            when c: Agent.ResponseBlock.TOOL_CALL then Agent.ResponseEvent.TEXT("")
             esac
     si
 

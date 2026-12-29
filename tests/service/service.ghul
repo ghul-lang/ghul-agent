@@ -1,8 +1,8 @@
 use default
 use Net
 
-// Plays back a model's service: `service <folder> <reply>...`. It writes its address on the first line, and gives one reply to each
-// request, in order. Each request's body goes to a file in the folder. A reply is a file with an HTTP response, and if the name ends
+// Plays back a model's service: `service <directory> <response>...`. It writes its address on the first line, and gives one response to each
+// request, in order. Each request's body goes to a file in the directory. A response is a file with an HTTP response, and if the name ends
 // in `.open`, the service leaves the connection open after it, and writes `closed` when the program closes it.
 
 read_request(connection: Tcp.Connection) -> Concurrency.Future[string] is

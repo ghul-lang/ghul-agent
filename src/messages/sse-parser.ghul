@@ -26,7 +26,7 @@ namespace Agent is
             for b in bytes do
                 if b != 0x0A`ub then
                     if _line.count + _data.count >= MAX_EVENT_BYTES then
-                        throw AgentException("the model's reply has an event that is too long")
+                        throw AgentException("the model's response has an event that is too long")
                     fi
 
                     _line.add(b)

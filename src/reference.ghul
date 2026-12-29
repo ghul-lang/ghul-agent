@@ -2,7 +2,7 @@ namespace Agent is
     use default
     use Concurrency.Future
 
-    /// Reads a part of a long text, such as ghūl's reference.
+    /// Reads a section of a long text, such as ghūl's reference.
     ///
     /// - text: the text, in Markdown
     class READ_REFERENCE(text: string): Tool is
@@ -10,7 +10,7 @@ namespace Agent is
         MAX_MATCHES: int static => 15
         MAX_LINE_LENGTH: int static => 200
 
-        // The parts of the text: each heading, and everything up to the next one.
+        // The sections of the text: each heading, and everything up to the next one.
         _sections: LIST[(heading: string, text: string)]
 
         init(..) is
@@ -43,7 +43,7 @@ namespace Agent is
 
         run(arguments: ARGUMENTS) -> Future[string] => Future.from_result(find(arguments.text("topic").trim()))
 
-        /// The part about a topic, or a list of headings.
+        /// The section about a topic, or a list of headings.
         find(topic: string) -> string is
             let query = topic.to_lower()
             let contains_query = (whole: string) => whole.to_lower().contains(query)
@@ -83,17 +83,17 @@ namespace Agent is
             fi
         si
 
-        // The heading of each part, with the first line in it that contains_query the topic.
-        _matches(parts: LIST[(heading: string, text: string)], query: string) -> string =>
-            parts
+        // The heading of each section, with the first line in it that has the topic.
+        _matches(sections: LIST[(heading: string, text: string)], query: string) -> string =>
+            sections
                 |> take(MAX_MATCHES)
                 |> map(p => (p.heading, p.text.split('\n') |> skip(1) |> find(l => l.to_lower().contains(query)) ?? ""))
                 |> map(((heading, line)) => "- {heading}: {if line.length > MAX_LINE_LENGTH then line.substring(0, MAX_LINE_LENGTH) else line fi}")
                 |> join("\n")
 
-        _headings(parts: LIST[(heading: string, text: string)]) -> string =>
-            parts |> map(p => p.heading) |> filter(h => h !~ "") |> take(60) |> join("\n")
+        _headings(sections: LIST[(heading: string, text: string)]) -> string =>
+            sections |> map(p => p.heading) |> filter(h => h !~ "") |> take(60) |> join("\n")
 
-        _truncate(part: string) -> string => if part.length > MAX_SECTION_LENGTH then "{part.substring(0, MAX_SECTION_LENGTH)}\n(cut)" else part fi
+        _truncate(section: string) -> string => if section.length > MAX_SECTION_LENGTH then "{section.substring(0, MAX_SECTION_LENGTH)}\n(cut)" else section fi
     si
 si

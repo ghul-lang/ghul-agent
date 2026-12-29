@@ -8,7 +8,7 @@ namespace Agent is
     /// - text: what is in it
     class SOURCE_FILE(relative_path: string public, absolute_path: string public, text: string public);
 
-    /// The compiler in analysis mode, for the project. Requests and replies are lines of JSON, which
+    /// The compiler in analysis mode, for the project. Requests and responses are lines of JSON, which
     /// `Ghul.Repl.ANALYSIS_MESSAGES` writes and parses.
     ///
     /// Every method throws a `ToolException` if it can't do what was asked.
@@ -19,7 +19,7 @@ namespace Agent is
         /// A number that changes when the analyzer is started again. A new one doesn't know what an earlier one was sent.
         session: int
 
-        /// Sends a request, and returns the reply.
+        /// Sends a request, and returns the response.
         send(request: string) -> Future[string]
     si
 si

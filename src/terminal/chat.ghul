@@ -7,28 +7,28 @@ namespace Agent is
     /// - agent: the agent, whose display is the terminal
     /// - sources: the files that it changes
     class CHAT(agent: AGENT, sources: TEXT_FILES, terminal: TERMINAL_DISPLAY) is
-        /// Does one turn, and returns whether the model finished.
-        turn(request: string) -> Future[bool] is
+        /// Runs a turn, and returns whether the model finished.
+        run_turn(prompt: string) -> Future[bool] is
             let time = Time.Stopwatch.start_new()
 
             sources.begin_turn()
 
-            let ending = await agent.ask(request)
+            let result = await agent.run_turn(prompt)
 
             terminal.end_line()
 
-            case ending
-            when f: Ending.FAILED then terminal.write_line(TERMINAL_DISPLAY.RED, f.reason)
-            when Ending.STOPPED then terminal.write_line(TERMINAL_DISPLAY.RED, "stopped")
-            when Ending.FINISHED then
+            case result
+            when f: TurnResult.FAILED then terminal.write_line(TERMINAL_DISPLAY.RED, f.reason)
+            when TurnResult.STOPPED then terminal.write_line(TERMINAL_DISPLAY.RED, "stopped")
+            when TurnResult.FINISHED then
             esac
 
             terminal.write_line(
                 TERMINAL_DISPLAY.GRAY,
-                "{agent.requests} requests, {agent.input_tokens} tokens in the last one, {agent.output_tokens} written, "
+                "{agent.requests} requests, {agent.input_tokens} input tokens in the last one, {agent.output_tokens} output tokens, "
                 "{time.elapsed_milliseconds / 1000L} s")
 
-            return isa Ending.FINISHED(ending)
+            return isa TurnResult.FINISHED(result)
         si
 
         /// Puts back what the last turn changed, and tells the model.
@@ -46,11 +46,11 @@ namespace Agent is
             fi
         si
 
-        /// Does a turn for each line, until the lines end or one of them is `/quit`.
+        /// Runs a turn for each line, until the lines end or one of them is `/quit`.
         ///
         /// - read_line: shows a prompt, and returns the line that the user types, or null at the end
         run(read_line: (string) -> Future[string?]) -> Future is
-            terminal.write_line(TERMINAL_DISPLAY.GRAY, "Ctrl-C stops a reply, /undo puts back the last changes, and /quit ends this.")
+            terminal.write_line(TERMINAL_DISPLAY.GRAY, "Ctrl-C stops a response, /undo puts back the last changes, and /quit ends this.")
 
             do
                 terminal.end_line()
@@ -62,7 +62,7 @@ namespace Agent is
                 elif line.trim() =~ "/undo" then
                     undo()
                 elif line.trim() !~ "" then
-                    await turn(line)
+                    await run_turn(line)
                 fi
             od
         si

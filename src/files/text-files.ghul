@@ -36,8 +36,8 @@ namespace Agent is
             fi
         si
 
-        /// Everything in a folder that can be read.
-        list(path: string) -> ENTRY[] => _files.list(path)
+        /// Everything in a directory that can be read.
+        list(path: string) -> DIRECTORY_ENTRY[] => _files.list(path)
 
         /// The text of a file.
         ///
@@ -66,7 +66,7 @@ namespace Agent is
 
             _files.write(path, after)
             _records.add(_UNDO_RECORD(path, before, after))
-            _display.show(FILE_CHANGE(path, _decode(before), text))
+            _display.show_change(FILE_CHANGE(path, _decode(before), text))
         si
 
         /// Makes a file.
@@ -76,7 +76,7 @@ namespace Agent is
             _files.create(path, after)
             _created.add(path)
             _records.add(_UNDO_RECORD(path, null, after))
-            _display.show(FILE_CHANGE(path, null, text))
+            _display.show_change(FILE_CHANGE(path, null, text))
         si
 
         /// Deletes a file that was made with `create`.
@@ -92,7 +92,7 @@ namespace Agent is
             _files.delete(path)
             _created.remove(path)
             _records.add(_UNDO_RECORD(path, before, null))
-            _display.show(FILE_CHANGE(path, _decode(before), null))
+            _display.show_change(FILE_CHANGE(path, _decode(before), null))
         si
 
         /// Puts back the files that the last turn changed. A file that was changed again since then is left as it is, and so is
@@ -127,7 +127,7 @@ namespace Agent is
                     if !now? then
                         _files.create(record.path, record.before!)
                         _created.add(record.path)
-                        _display.show(FILE_CHANGE(record.path, null, _decode(record.before!)))
+                        _display.show_change(FILE_CHANGE(record.path, null, _decode(record.before!)))
 
                         if restored.add(record.path) then
                             result.add("{record.path}: put back")
@@ -144,11 +144,11 @@ namespace Agent is
 
                     if let before = record.before then
                         _files.write(record.path, before)
-                        _display.show(FILE_CHANGE(record.path, text, _decode(before)))
+                        _display.show_change(FILE_CHANGE(record.path, text, _decode(before)))
                     else
                         _files.delete(record.path)
                         _created.remove(record.path)
-                        _display.show(FILE_CHANGE(record.path, text, null))
+                        _display.show_change(FILE_CHANGE(record.path, text, null))
                     fi
 
                     if restored.add(record.path) then

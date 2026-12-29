@@ -96,10 +96,10 @@ namespace Agent is
             let owner_name = owner.substring(owner.last_index_of('.') + 1).to_lower()
             let member_name = name.substring(dot + 1)
             let query = member_name.to_lower()
-            let reply = await _ask(request)
+            let response = await _ask(request)
             let result = LIST[DECLARATION]()
 
-            for file in ANALYSIS_MESSAGES.items(reply, "files") do
+            for file in ANALYSIS_MESSAGES.items(response, "files") do
                 let path = ANALYSIS_MESSAGES.text(file, "path") ?? ""
 
                 for item in ANALYSIS_MESSAGES.items(file, "symbols") do
@@ -132,10 +132,10 @@ namespace Agent is
             await _update()
 
             let source = _source(path)
-            let reply =
+            let response =
                 await _analyzer.send(ANALYSIS_MESSAGES.hover(source.absolute_path, line, _column(source, line, name)))
 
-            if let found = ANALYSIS_MESSAGES.described(reply) then
+            if let found = ANALYSIS_MESSAGES.described(response) then
                 return if let text = found.documentation then "{found.signature}\n\n{text}" else found.signature fi
             fi
 
@@ -149,11 +149,11 @@ namespace Agent is
             await _update()
 
             let source = _source(path)
-            let reply =
+            let response =
                 await _ask(ANALYSIS_MESSAGES.position("references", source.absolute_path, line, _column(source, line, name)))
 
             return
-                ANALYSIS_MESSAGES.items(reply, "locations")
+                ANALYSIS_MESSAGES.items(response, "locations")
                     |> map(l => _line(ANALYSIS_MESSAGES.text(l, "file") ?? "", ANALYSIS_MESSAGES.number(l, "start_line")))
                     |> filter(l => l.path !~ "")
                     |> list()
@@ -200,16 +200,16 @@ namespace Agent is
             od
         si
 
-        // Takes the diagnostics in a reply, and returns whether the compile is complete.
-        _apply_diagnostics(reply: string) -> bool is
-            if !((ANALYSIS_MESSAGES.kind_of(reply) ?? "") =~ "diagnostics") then
+        // Takes the diagnostics in a response, and returns whether the compile is complete.
+        _apply_diagnostics(response: string) -> bool is
+            if !((ANALYSIS_MESSAGES.kind_of(response) ?? "") =~ "diagnostics") then
                 // The next request sends everything again.
                 _has_session = false
 
                 throw ToolException("the compiler couldn't check the project")
             fi
 
-            let check = ANALYSIS_MESSAGES.check(reply)
+            let check = ANALYSIS_MESSAGES.check(response)
 
             _diagnostics.remove_all(p => check.paths |> any(c => c =~ p.path))
             _diagnostics.add_range(check.problems)
@@ -218,13 +218,13 @@ namespace Agent is
         si
 
         _ask(request: Value) -> Future[Value] is
-            let reply = ANALYSIS_MESSAGES.parse(await _analyzer.send(Json.write(request)))
+            let response = ANALYSIS_MESSAGES.parse(await _analyzer.send(Json.write(request)))
 
-            if !reply? then
+            if !response? then
                 throw ToolException("the compiler's reply isn't in the expected format")
             fi
 
-            return reply
+            return response
         si
 
         _source(name: string) -> SOURCE_FILE is

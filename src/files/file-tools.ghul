@@ -39,8 +39,8 @@ namespace Agent is
             fi
         si
 
-        join(folder: string, name: string) -> string static =>
-            if folder =~ "." \/ folder =~ "" then name else "{folder.trim_end('/')}/{name}" fi
+        join(directory: string, name: string) -> string static =>
+            if directory =~ "." \/ directory =~ "" then name else "{directory.trim_end('/')}/{name}" fi
     si
 
     class LIST_FILES(sources: TEXT_FILES): Tool is
@@ -55,7 +55,7 @@ namespace Agent is
         run(arguments: ARGUMENTS) -> Future[string] is
             let path = arguments.optional_text("path") ?? "."
             let entries = _sources.list(if path =~ "" then "." else path fi)
-            let names = entries |> take(MAX_ENTRIES) |> map(e => if e.is_folder then "{e.name}/" else e.name fi) |> join("\n")
+            let names = entries |> take(MAX_ENTRIES) |> map(e => if e.is_directory then "{e.name}/" else e.name fi) |> join("\n")
 
             return Future.from_result(
                 if entries.count == 0 then
@@ -132,7 +132,7 @@ namespace Agent is
         MAX_FILES: int static => 2_000
         MAX_LINE_LENGTH: int static => 200
 
-        // Folders for build output.
+        // Directories for build output.
         _BUILD_DIRECTORIES: string[] static => ["out", "bin", "obj", "node_modules"]
 
         _sources
@@ -154,25 +154,25 @@ namespace Agent is
             fi
 
             let given = arguments.optional_text("path") ?? "."
-            let folders = LIST[string]([if given =~ "" then "." else given fi])
+            let directories = LIST[string]([if given =~ "" then "." else given fi])
             let found = LIST[string]()
             let next mut = 0
             let files mut = 0
 
-            // A folder that isn't there is a mistake, but one that can't be read further down is left out.
-            _sources.list(folders[0])
+            // A directory that isn't there is a mistake, but one that can't be read further down is left out.
+            _sources.list(directories[0])
 
-            while next < folders.count do
-                let folder = folders[next]
+            while next < directories.count do
+                let directory = directories[next]
 
                 next = next + 1
 
-                for entry in _entries(folder) do
-                    let path = _Lines.join(folder, entry.name)
+                for entry in _entries(directory) do
+                    let path = _Lines.join(directory, entry.name)
 
-                    if entry.is_folder then
+                    if entry.is_directory then
                         if !(_BUILD_DIRECTORIES |> any(n => n =~ entry.name)) then
-                            folders.add(path)
+                            directories.add(path)
                         fi
                     else
                         files = files + 1
@@ -191,9 +191,9 @@ namespace Agent is
             return Future.from_result(_result(found, null))
         si
 
-        _entries(folder: string) -> ENTRY[] is
+        _entries(directory: string) -> DIRECTORY_ENTRY[] is
             try
-                return _sources.list(folder)
+                return _sources.list(directory)
             catch e: ToolException
                 return []
             yrt

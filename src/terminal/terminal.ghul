@@ -21,12 +21,12 @@ namespace Agent is
         _is_inside: bool
         _is_thinking: bool
 
-        write(text: string) is
+        write_text(text: string) is
             _stop_thinking()
             _put(remove_control_characters(text))
         si
 
-        think(text: string) is
+        write_thinking(text: string) is
             if _shows_thinking then
                 if !_is_thinking then
                     end_line()
@@ -37,15 +37,15 @@ namespace Agent is
             fi
         si
 
-        call(tool: string, summary: string) => write_line(BLUE, "{tool} {summary}")
+        start_tool_call(tool: string, summary: string) => write_line(BLUE, "{tool} {summary}")
 
-        finish(result: TOOL_RESULT) is
+        finish_tool_call(result: TOOL_RESULT) is
             if result.is_error then
                 write_line(RED, "  {result.text.split('\n')[0]}")
             fi
         si
 
-        show(change: FILE_CHANGE) is
+        show_change(change: FILE_CHANGE) is
             let lines = change.diff
 
             write_line(BLUE, "{if !change.before? then "new file" elif !change.after? then "deleted" else "changed" fi} {change.path}")

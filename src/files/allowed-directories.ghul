@@ -1,20 +1,20 @@
 namespace Agent is
     use default
 
-    /// A file or a folder that a tool can use.
+    /// A file or a directory that a tool can use.
     ///
-    /// - root: the folder from the list that it's in
+    /// - root: the directory from the list that it's in
     /// - components: the path from the root, which is empty for the root itself
     class RESOLVED_PATH(root: string public, components: string[] public);
 
-    /// The folders that the agent can use. This only looks at paths, so the implementation of `Files` has to deal with symbolic links.
+    /// The directories that the agent can use. This only looks at paths, so the implementation of `Files` has to deal with symbolic links.
     ///
-    /// - project: the project's folder, which can be read
-    /// - readable: other folders that can be read
-    /// - writable: the folders that can be written, which can also be read
+    /// - project: the project's directory, which can be read
+    /// - readable: other directories that can be read
+    /// - writable: the directories that can be written, which can also be read
     ///
     /// All of them are absolute paths without symbolic links.
-    class FOLDERS(project: string public, readable: string[] public, writable: string[] public) is
+    class ALLOWED_DIRECTORIES(project: string public, readable: string[] public, writable: string[] public) is
         /// The absolute path for a path from the model.
         ///
         /// Throws a `ToolException` if the path is empty or has `..` in it.
@@ -36,12 +36,12 @@ namespace Agent is
             return if path.starts_with("/") then "/{names |> join("/")}" else _join(project, names) fi
         si
 
-        /// Where a file or folder that can be read is.
+        /// Where a file or directory that can be read is.
         ///
         /// - path: an absolute path without symbolic links
         ///
         /// Throws a `ToolException` if it can't be read.
-        to_read(path: string) -> RESOLVED_PATH is
+        resolve_for_reading(path: string) -> RESOLVED_PATH is
             let resolved = _find([project] ++ readable ++ writable, path)
 
             if !resolved? then
@@ -58,7 +58,7 @@ namespace Agent is
         /// - path: an absolute path without symbolic links
         ///
         /// Throws a `ToolException` if it can't be written.
-        to_write(path: string) -> RESOLVED_PATH is
+        resolve_for_writing(path: string) -> RESOLVED_PATH is
             let resolved = _find(writable, path)
 
             if !resolved? then
@@ -106,7 +106,7 @@ namespace Agent is
 
         _names(path: string) -> LIST[string] => path.split('/') |> filter(n => n !~ "" /\ n !~ ".") |> LIST()
 
-        _join(folder: string, names: string[]) -> string => "/{(_names(folder) ++ names) |> join("/")}"
+        _join(directory: string, names: string[]) -> string => "/{(_names(directory) ++ names) |> join("/")}"
 
         _shown(roots: string{}) -> string => roots |> SET() |> join(", ")
     si
