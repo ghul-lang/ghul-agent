@@ -1,0 +1,176 @@
+// Tests what a service that checks its models' thinking gets. Such a service rejects a request if anything before a thinking block isn't
+// what it was when the model produced the block, or if a block between others is missing.
+use default
+use Json.Value
+
+// A response with thinking. Its signature has the number of the request that it is for.
+thinks(request: int) -> STREAM_BUILDER =>
+    STREAM_BUILDER()
+        .block("{{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}", [STREAM_BUILDER.delta("signature_delta", "signature", "s{request}")])
+
+member(value: Value, name: string) -> string => Json.write(Json.get(value, name)!)
+
+// The signatures in some messages, in order.
+signatures(messages: LIST[Value]) -> LIST[string] is
+    let result = LIST[string]()
+
+    for message in messages do
+        if let content = Json.as_array(Json.get(message, "content")!) then
+            for block in content do
+                if let signature = Agent.MESSAGES_READER.text_of(block, "signature") then
+                    result.add(signature)
+                fi
+            od
+        fi
+    od
+
+    return result
+si
+
+messages_of(request: Value) -> LIST[Value] => Json.as_array(Json.get(request, "messages")!)!
+
+// Fails if the service would reject one of the requests.
+check_history(requests: LIST[Value]) is
+    for request in requests do
+        let messages = messages_of(request)
+        let is_first mut = true
+
+        for i in 0..messages.count do
+            for signature in signatures([messages[i]] |> LIST()) do
+                let original = requests[parse[int](signature.substring(1))!]
+                let before = messages |> take(i) |> LIST()
+
+                assert member(request, "system") =~ member(original, "system")
+                assert member(request, "tools") =~ member(original, "tools")
+                assert before |> map(m => Json.write(m)) |> join() =~ messages_of(original) |> map(m => Json.write(m)) |> join()
+                assert is_first \/ signatures(before) |> join() =~ signatures(messages_of(original)) |> join()
+                is_first = false
+            od
+        od
+    od
+si
+
+@test()
+a_conversation_is_append_only() is
+    let test_project = use TEST_PROJECT()
+
+    let trial =
+        TEST_AGENT(
+            test_project,
+            [
+                ok(thinks(0).say("Reading.").call("t0", "read_file", "{{\"path\":\"src/one.ghul\"}}").end("tool_use")),
+                // The arguments aren't valid.
+                ok(thinks(1).call("t1", "read_file", "{{\"path\":").end("tool_use")),
+                // The response is truncated in a tool call.
+                ok(thinks(2).call("t2", "read_file", "{{\"pa").end("max_tokens")),
+                ok(thinks(3).end("max_tokens")),
+                // The next turn: the service fails, refuses, and then answers.
+                (status = 500, text = "{{}}"),
+                ok(thinks(5).say("no").end("refusal")),
+                ok(thinks(6).say("bad").end("schema_enforcement_failed")),
+                ok(thinks(7).say("ok").end("end_turn")),
+                done()
+            ],
+            1000)
+
+    assert reason_of(trial.run_turn("go")).contains("truncated")
+    assert reason_of(trial.run_turn("again")).contains("refused the request")
+    assert reason_of(trial.run_turn("and again")).contains("refused")
+    trial.agent.note("(The user undid it.)")
+    assert reason_of(trial.run_turn("more")) =~ "finished"
+    assert reason_of(trial.run_turn("last")) =~ "finished"
+
+    check_history(trial.transport.requests)
+    assert signatures(trial.messages) |> join(" ") =~ "s0 s1 s2 s3 s7"
+si
+
+@test()
+a_stopped_response_is_not_in_the_conversation() is
+    let test_project = use TEST_PROJECT()
+    let trial = TEST_AGENT(test_project, [ok(thinks(0).say("a").end("end_turn")), ok(thinks(1).say("bcdefghijk").end("end_turn")), done()], 64)
+
+    trial.run_turn("one")
+
+    let count mut = 0
+
+    trial.transport.on_read = () is
+        count = count + 1
+
+        if count == 4 then trial.agent.stop() fi
+    si
+
+    assert reason_of(trial.run_turn("two")) =~ "stopped"
+    trial.transport.on_read = () is si
+    assert reason_of(trial.run_turn("three")) =~ "finished"
+
+    check_history(trial.transport.requests)
+    assert signatures(trial.messages) |> join(" ") =~ "s0"
+si
+
+// After an edit, the thinking that is already there isn't valid any more.
+@test()
+removing_pictures_removes_the_thinking_before() is
+    let model = Agent.MESSAGES_MODEL(SIMULATED_TRANSPORT([], 1), "m")
+    let conversation = conversation_with_pictures(8)
+    let blocks = LIST[Value]()
+
+    let thinking = Json.parse("{{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"old\"}}")
+
+    let answer = (blocks: LIST[Value]) =>
+        conversation.add_response(
+            Agent.RESPONSE([Agent.ResponseBlock.TEXT("x")], Agent.StopReason.FINISHED, Agent.USAGE(1L, 0L, 0L, 1L), Agent.MESSAGES_BLOCKS(blocks)))
+
+    answer([thinking] |> LIST())
+    conversation.remove_old_pictures()
+    assert written(conversation, true).contains("old")
+
+    conversation.add_results([Agent.UserBlock.TOOL_RESULT("x", picture_result())])
+    conversation.remove_old_pictures()
+    assert !written(conversation, true).contains("old")
+    assert written(conversation, true).contains("(This response ended before I wrote anything.)")
+
+    answer([Json.parse("{{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"new\"}}")] |> LIST())
+    assert written(conversation, true).contains("new")
+si
+
+picture_result() -> Agent.TOOL_RESULT is
+    let result = Agent.TOOL_RESULT("picture", false)
+
+    result.picture = Agent.PICTURE([1ub, 2ub, 3ub], 5, 6)
+
+    return result
+si
+
+@test()
+keeps_asking_for_output_that_matches_the_schema() is
+    let test_project = use TEST_PROJECT()
+    let wrong = ok(STREAM_BUILDER().call("t", "delete_file", "{{\"path\":\"src/one.ghul\"}}").end("schema_enforcement_failed"))
+    let trial = TEST_AGENT(test_project, [wrong, wrong, wrong, wrong], 100)
+
+    assert reason_of(trial.run_turn("go")).contains("wrong format")
+    assert trial.transport.requests.count == 4 /\ trial.messages.count == 1
+si
+
+@test()
+writes_the_settings_of_a_model() is
+    let model = Agent.MESSAGES_MODEL(SIMULATED_TRANSPORT([], 1), "m")
+    let body = () => Agent.MessagesWriter.write(model, Agent.REQUEST("s", [], [], 10))
+
+    assert body() =~ "{{\"model\":\"m\",\"max_tokens\":10,\"stream\":true,\"system\":\"s\",\"tools\":[],\"messages\":[]}}"
+
+    model.thinking_tokens = 500
+    assert member(Json.parse(body()), "thinking") =~ "{{\"type\":\"enabled\",\"budget_tokens\":500}}"
+
+    model.has_adaptive_thinking = true
+    assert member(Json.parse(body()), "thinking") =~ "{{\"type\":\"adaptive\",\"display\":\"omitted\"}}"
+
+    model.summarizes_thinking = true
+    model.effort = "medium"
+    model.caches_prompt = true
+
+    let request = Json.parse(body())
+
+    assert member(request, "thinking") =~ "{{\"type\":\"adaptive\",\"display\":\"summarized\"}}"
+    assert member(request, "output_config") =~ "{{\"effort\":\"medium\"}}"
+    assert member(request, "cache_control") =~ "{{\"type\":\"ephemeral\"}}"
+si

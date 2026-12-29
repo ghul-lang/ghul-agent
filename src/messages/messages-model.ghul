@@ -8,19 +8,32 @@ namespace Agent is
     ///
     /// - transport: carries the requests
     /// - name: the model's name, for the service
-    class MESSAGES_MODEL(transport: Transport, name: string): Model is
+    class MESSAGES_MODEL(transport: Transport, name: string public): Model is
         _transport
-        _name
 
         /// The thinking budget for each response, in tokens, or null for the API's default. A small local model can think for
-        /// minutes without one. The newest Claude models reject a request that sets it.
+        /// minutes without one. The newest Claude models reject a request that sets it. For those, set `has_adaptive_thinking` and `effort`.
         thinking_tokens: int? public
+
+        /// Whether to ask for adaptive thinking, with which the model decides how much it thinks. `thinking_tokens` isn't used then.
+        has_adaptive_thinking: bool public
+
+        /// Whether to ask for a summary of adaptive thinking. Without this, the display doesn't get any thinking to show.
+        summarizes_thinking: bool public
+
+        /// The effort, such as `medium`, or null for the API's default. Don't change it during a conversation, because the
+        /// service then can't use its prompt cache.
+        effort: string? public
+
+        /// Whether the service caches each request's prompt, so that the next one costs less. A service that isn't Anthropic's can
+        /// reject a request that asks for this.
+        caches_prompt: bool public
 
         /// Whether the model accepts images. If not, it only gets the text of a tool result that has a picture.
         accepts_images: bool public
 
         send(request: REQUEST) -> Future[ResponseStream] is
-            let sent = await _transport.send(MessagesWriter.write(_name, thinking_tokens, accepts_images, request))
+            let sent = await _transport.send(MessagesWriter.write(self, request))
 
             if let failed: Result.ERROR[TransportResponse, IO.Error] = sent then
                 throw AgentException("the model can't be reached: {failed.error}")
@@ -107,28 +120,46 @@ namespace Agent is
     class MessagesWriter is
         /// The body of a request.
         ///
-        /// - name: the model's name
-        /// - thinking_tokens: the thinking budget, or null
-        /// - accepts_images: whether to send pictures
+        /// - model: has the model's name and the settings
         /// - request: what to ask
-        write(name: string, thinking_tokens: int?, accepts_images: bool, request: REQUEST) -> string static is
+        write(model: MESSAGES_MODEL, request: REQUEST) -> string static is
             let result = Json.object()
 
-            Json.set(result, "model", Json.of(name))
+            Json.set(result, "model", Json.of(model.name))
             Json.set(result, "max_tokens", Json.of(request.max_output_tokens))
             Json.set(result, "stream", Json.of(true))
 
-            if thinking_tokens? then
+            if model.has_adaptive_thinking then
+                let thinking = Json.object()
+
+                Json.set(thinking, "type", Json.of("adaptive"))
+                Json.set(thinking, "display", Json.of(if model.summarizes_thinking then "summarized" else "omitted" fi))
+                Json.set(result, "thinking", thinking)
+            elif let tokens = model.thinking_tokens then
                 let thinking = Json.object()
 
                 Json.set(thinking, "type", Json.of("enabled"))
-                Json.set(thinking, "budget_tokens", Json.of(thinking_tokens))
+                Json.set(thinking, "budget_tokens", Json.of(tokens))
                 Json.set(result, "thinking", thinking)
+            fi
+
+            if let effort = model.effort then
+                let output = Json.object()
+
+                Json.set(output, "effort", Json.of(effort))
+                Json.set(result, "output_config", output)
+            fi
+
+            if model.caches_prompt then
+                let cache = Json.object()
+
+                Json.set(cache, "type", Json.of("ephemeral"))
+                Json.set(result, "cache_control", cache)
             fi
 
             Json.set(result, "system", Json.of(request.system_prompt))
             Json.set(result, "tools", Json.array([_tool(t) for t in request.tools]))
-            Json.set(result, "messages", Json.array([_message(m, accepts_images) for m in request.messages]))
+            Json.set(result, "messages", Json.array([_message(m, model.accepts_images) for m in request.messages]))
 
             return Json.write(result)
         si
@@ -209,11 +240,11 @@ namespace Agent is
             return result
         si
 
-        // A response that came in this format goes back as it was. One from elsewhere goes without its thinking blocks, because a service
+        // A response that came in this format goes back as it was, but without its thinking if that isn't valid any more. One from elsewhere goes without its thinking blocks, because a service
         // accepts only those of its own models.
         _response_blocks(response: RESPONSE) -> Value[] static is
             if let original: MESSAGES_BLOCKS = response.original then
-                return original.blocks
+                return if response.has_stale_thinking then _without_thinking(original.blocks) else original.blocks fi
             fi
 
             let result = LIST[Value]()
@@ -234,6 +265,13 @@ namespace Agent is
             od
 
             return result
+        si
+
+        _without_thinking(blocks: LIST[Value]) -> Value[] static is
+            let result = blocks |> filter(b => !(MESSAGES_READER.text_of(b, "type") ?? "").contains("thinking")) |> list()
+
+            // A message can't be empty.
+            return if result.count > 0 then result else [_text("(This response ended before I wrote anything.)")] fi
         si
     si
 si

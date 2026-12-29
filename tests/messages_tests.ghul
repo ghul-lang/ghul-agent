@@ -54,7 +54,8 @@ a_response_can_be_split_anywhere() is
         assert trial.display.text.to_string() =~ "Reading ūü.done"
         assert trial.display.thinking.to_string() =~ "hm… 😀"
         assert trial.results[0] =~ (text = "1\tfirst\n2\tsecond\n3\tthird", is_error = false)
-        assert trial.agent.input_tokens == 105L /\ trial.agent.output_tokens == 14L
+        assert trial.agent.input_tokens == 105L /\ trial.agent.usage.uncached_tokens == 10L
+        assert trial.agent.usage.cached_tokens == 200L /\ trial.agent.usage.output_tokens == 14L
 
         // Everything goes back as it came.
         assert Json.write(Json.get(trial.messages[1], "content")!) =~
@@ -207,12 +208,11 @@ responses_from_elsewhere_can_be_sent() is
                 Agent.ResponseBlock.TEXT("ok"),
                 Agent.ResponseBlock.TOOL_CALL(Agent.TOOL_CALL("t", "list_files", Json.object(), true))
             ],
-            Agent.StopReason.TOOL_CALLS, Agent.USAGE(1L, 0L, 1L), null))
+            Agent.StopReason.TOOL_CALLS, Agent.USAGE(1L, 0L, 0L, 1L), null))
     conversation.add_results([Agent.UserBlock.TOOL_RESULT("t", Agent.TOOL_RESULT("a", false))])
 
-    let request = Json.parse(Agent.MessagesWriter.write("m", 500, false, Agent.REQUEST("", [], conversation.messages, 10)))
+    let request = Json.parse(written(conversation, false))
 
-    assert Json.write(Json.get(request, "thinking")!) =~ "{{\"type\":\"enabled\",\"budget_tokens\":500}}"
     assert Json.write(Json.as_array(Json.get(request, "messages")!)![1]) =~
         "{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"ok\"}},"
         "{{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"list_files\",\"input\":{{}}}}]}}"
@@ -229,15 +229,20 @@ conversation_with_pictures(count: int) -> Agent.CONVERSATION is
         let picture = Agent.TOOL_RESULT("picture {i}", false)
 
         picture.picture = Agent.PICTURE([1ub, 2ub, 3ub], 5, 6)
-        result.add_response(Agent.RESPONSE([call], Agent.StopReason.TOOL_CALLS, Agent.USAGE(1L, 0L, 1L), null))
+        result.add_response(Agent.RESPONSE([call], Agent.StopReason.TOOL_CALLS, Agent.USAGE(1L, 0L, 0L, 1L), null))
         result.add_results([Agent.UserBlock.TOOL_RESULT("t{i}", picture)])
     od
 
     return result
 si
 
-written(conversation: Agent.CONVERSATION, accepts_images: bool) -> string =>
-    Agent.MessagesWriter.write("m", null, accepts_images, Agent.REQUEST("", [], conversation.messages, 10))
+written(conversation: Agent.CONVERSATION, accepts_images: bool) -> string is
+    let model = Agent.MESSAGES_MODEL(SIMULATED_TRANSPORT([], 1), "m")
+
+    model.accepts_images = accepts_images
+
+    return Agent.MessagesWriter.write(model, Agent.REQUEST("", [], conversation.messages, 10))
+si
 
 @test()
 sends_a_picture_to_a_model_that_accepts_images() is

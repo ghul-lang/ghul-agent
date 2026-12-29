@@ -19,8 +19,8 @@ namespace Agent is
         TOOL_RESULT(id: string, result: Agent.TOOL_RESULT);
     si
 
-    /// The conversation history. It is append-only, so that prompt caching works, and because an API can reject a request whose
-    /// earlier messages were edited. The exception is `remove_old_pictures`.
+    /// The conversation history. It is append-only, so that prompt caching works, and because an API can reject a model's
+    /// thinking if a message before it was edited. The exception is `remove_old_pictures`.
     class CONVERSATION is
         /// The number of pictures that a new turn can start with.
         MAX_PICTURES: int static => 8
@@ -47,7 +47,7 @@ namespace Agent is
         add_results(results: UserBlock[]) => _add_from_user(results)
 
         /// Replaces the oldest pictures with a line of text, if there are more than `MAX_PICTURES`. Call it only between turns, because
-        /// the next request can't use the prompt cache from the first of them on.
+        /// the next request can't use the prompt cache from the first of them on. The responses so far are then sent back without their thinking.
         remove_old_pictures() is
             let count = _messages |> map(m => _pictures_in(m)) |> sum()
 
@@ -58,6 +58,10 @@ namespace Agent is
             let left mut = count - KEPT_PICTURES
 
             for message in _messages do
+                if let assistant: Message.ASSISTANT = message then
+                    assistant.response.has_stale_thinking = true
+                fi
+
                 if let user: Message.USER = message then
                     for i in 0..user.blocks.count do
                         if let block: UserBlock.TOOL_RESULT = user.blocks[i] /\ block.result.picture? /\ left > 0 then
