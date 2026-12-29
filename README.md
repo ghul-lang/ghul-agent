@@ -79,13 +79,12 @@ ghul-agent --write src "Add a comment to each function in src/clock.ghul"
 | `--thinking` | show the model's thinking |
 | `--thinking-tokens <n>` | set a thinking budget for each response, in tokens. Some services reject this |
 
-A small model doesn't know ghūl. To teach it, give it the guides from
-[ghul-agent-guide](https://github.com/ghul-lang/ghul-agent-guide), and let it look things up in
+The agent tells the model about the mistakes that models often make in ghūl. A small model needs more than that. Give it the
+examples from [ghul-agent-guide](https://github.com/ghul-lang/ghul-agent-guide), and let it look things up in
 [ghūl's reference](https://github.com/ghul-lang/ghul/blob/main/GHUL.md):
 
 ```sh
-ghul-agent --write src --thinking-tokens 800 --reference ghul/GHUL.md \
-    --guide ghul-agent-guide/guide/language.md --guide ghul-agent-guide/guide/examples.md
+ghul-agent --write src --thinking-tokens 800 --reference ghul/GHUL.md --guide ghul-agent-guide/guide/examples.md
 ```
 
 ## what the agent can do
@@ -124,8 +123,8 @@ It can write only in the directories that you name with `--write`. If you don't 
 agent rejects a path that leaves those directories, whether through `..` or a symbolic link. You can't use `--write` with your
 whole home directory.
 
-The model decides what your project's program does, so the agent runs it, and the code that the model evaluates, in a sandbox. It uses
-Landlock and seccomp:
+The model decides what your project's program does, so the agent runs the program in a sandbox. The code that the model evaluates
+runs in one too. The sandbox uses Landlock and seccomp:
 
 - It can't create a socket, so it can't use the network.
 - It can only read files in the project that aren't hidden, and the system's own programs and libraries.
@@ -179,7 +178,7 @@ runs on:
 The library has a display, a system prompt and a prompt loop for a program that runs in a terminal:
 
 - `Agent.TERMINAL_DISPLAY(has_color, shows_thinking)` is a display that writes to standard output.
-- `Agent.SystemPrompt.write(project, writable, can_run, guides)` writes a system prompt for a ghūl project.
+- `Agent.SystemPrompt.write(project, writable, tools, guides)` writes a system prompt for a ghūl project.
 - `Agent.CHAT(agent, sources, terminal)` reads the user's requests. Call `run(read_line)`, with a function that shows a prompt and returns
   the line that the user types.
 

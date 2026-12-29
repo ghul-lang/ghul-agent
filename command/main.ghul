@@ -160,13 +160,11 @@ entry(args: string[]) -> Concurrency.Future[int] is
 
         let guides = [IO.File.read_all_text(g) for g in options.guides]
         let model = Agent.MESSAGES_MODEL(HTTP_TRANSPORT(options.address, Ghul.environment()["GHUL_AGENT_KEY"]), options.model)
+        let available =
+            tools(sources, if has_sandbox then project else null fi, if let r = options.reference then IO.File.read_all_text(r) else null fi, options.accepts_images)
         let agent =
             Agent.AGENT(
-                Agent.GEMMA_MODEL(model),
-                tools(sources, if has_sandbox then project else null fi, if let r = options.reference then IO.File.read_all_text(r) else null fi, options.accepts_images),
-                SystemPrompt.write(
-                    files.project, files.writable |> map(f => SystemPrompt.name_in(files.project, f)) |> list(), has_sandbox, guides),
-                terminal)
+                Agent.GEMMA_MODEL(model), available, SystemPrompt.write(files.project, files.writable |> list(), available, guides), terminal)
 
         let chat = CHAT(agent, sources, terminal)
 
