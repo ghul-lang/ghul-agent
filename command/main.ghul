@@ -13,6 +13,7 @@ USAGE: string =>
     "  --reference <file>  add a tool that looks things up in this file\n"
     "  --address <url>     the model's service (http://localhost:8181)\n"
     "  --model <name>      the model's name (default)\n"
+    "  --images            send pictures to the model. Without this, it only gets their size\n"
     "  --thinking          show the model's thinking\n"
     "  --thinking-tokens <n>  the thinking budget for each response, in tokens\n\n"
     "If the service needs an API key, set GHUL_AGENT_KEY to it."
@@ -26,6 +27,7 @@ class OPTIONS is
     reference: string?
     address: string
     model: string
+    accepts_images: bool
     shows_thinking: bool
     thinking_tokens: int?
     request: string?
@@ -52,6 +54,8 @@ class OPTIONS is
                 fi
 
                 request = name
+            elif name =~ "--images" then
+                accepts_images = true
             elif name =~ "--thinking" then
                 shows_thinking = true
             else
@@ -116,6 +120,7 @@ tools(sources: Agent.TEXT_FILES, project: LINUX_PROJECT?, reference: string?) ->
         result.add_range(Agent.FileTools.all(sources, compiler))
         result.add_range(Agent.CompilerTools.all(compiler))
         result.add(Agent.RUN_PROGRAM(project))
+        result.add(Agent.EVALUATE(project))
     else
         result.add_range(Agent.FileTools.all(sources))
     fi
@@ -166,6 +171,7 @@ entry(args: string[]) -> Concurrency.Future[int] is
         let chat = CHAT(agent, sources, terminal)
 
         model.thinking_tokens = options.thinking_tokens
+        model.accepts_images = options.accepts_images
         Concurrency.detach(stop_on_interrupt(agent))
 
         if let request = options.request then

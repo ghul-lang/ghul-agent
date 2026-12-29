@@ -86,6 +86,7 @@ namespace Agent is
             output_tokens = 0L
 
             try
+                _conversation.remove_old_pictures()
                 _conversation.add_text(prompt)
 
                 return await _run_requests()
@@ -242,7 +243,7 @@ namespace Agent is
             fi
 
             try
-                return TOOL_RESULT(await tool.run(arguments), false)
+                return await tool.run_with_picture(arguments)
             catch e: ToolException
                 return TOOL_RESULT(e.message, true)
             yrt

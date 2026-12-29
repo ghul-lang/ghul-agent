@@ -7,7 +7,8 @@ agent=$PWD/../command/out/native/ghul-agent
 service=$PWD/service/out/native/service
 responses=$PWD/responses
 directory=$(mktemp -d)
-trap 'rm -rf "$directory"' EXIT
+service_id=
+trap 'rm -rf "$directory"; [ -z "$service_id" ] || kill "$service_id" 2> /dev/null || true' EXIT
 
 fail() {
     echo "FAILED: $1"
@@ -126,6 +127,59 @@ else
         fail "it left its temporary directory"
     wait "$service_id"
     echo "ok - compiles and runs a program"
+fi
+
+start evaluate-code evaluate-again done
+mkdir "$directory/project/library"
+cat > "$directory/project/library/ghul-project.json" <<'END'
+{ "name": "shapes", "kind": "library", "targets": ["native"], "sources": ["*.ghul"],
+  "dependencies": { "ghul-runtime": { "version": ">=64.7.0" } } }
+END
+printf 'namespace Shapes is\n    square(n: int) -> int => n * n\nsi\n' > "$directory/project/library/shapes.ghul"
+cat > "$directory/project/ghul-project.json" <<'END'
+{ "name": "program", "kind": "program", "targets": ["native"], "sources": ["src/*.ghul"],
+  "post-build": [["touch", "ran-post-build"]],
+  "dependencies": { "ghul-runtime": { "version": ">=64.7.0" }, "shapes": { "path": "library" } } }
+END
+cat > "$directory/project/src/main.ghul" <<'END'
+use default
+
+write_line("the program ran")
+END
+# A picture of one pixel.
+png=$(base64 -d <<< iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC | od -An -v -tu1 -w200 | sed 's/^ *//; s/  */ub /g; s/$/ub/')
+cat > "$directory/project/src/dot.ghul" <<END
+use default
+
+class DOT: Ghul.Renderable is
+    init() is si
+
+    representations() -> Collections.Iterable[(mime: string, content: ARRAY[ubyte])] pure =>
+        [(mime = "image/png", content = [${png// /, }] |> ARRAY())]
+si
+
+@extern("libc", "symlink")
+link(target: string, path: string) -> int
+END
+(cd "$directory/project" && ghul build && rm ran-post-build)
+run --images "Try it"
+if grep -q "the sandbox isn't supported on this system" "$directory/out"; then
+    ./skipped.sh "evaluating code"
+    kill "$service_id" 2> /dev/null || true
+else
+    [ "$status" = 0 ] || fail "evaluating gave $status"
+    has request-2 'The code wrote:\nhello\nThe value is:\n[9, 2]'
+    has request-2 "code:3,1: error: symbol not found: 'nothing'"
+    has request-2 'The value is a picture, 1 × 1 pixels.'
+    has request-2 '"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo'
+    has out "a picture, 1 × 1 pixels"
+    has request-3 "refused"
+    has request-3 'An earlier call had `add`, `square`, but nothing is kept between calls.'
+    has request-3 "/etc/passwd is outside"
+    if grep -q "the program ran" "$directory"/request-*; then fail "it ran the project's program"; fi
+    [ ! -e "$directory/project/ran-post-build" ] || fail "it ran the project's commands"
+    wait "$service_id"
+    echo "ok - evaluates code"
 fi
 
 status=0

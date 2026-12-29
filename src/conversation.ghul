@@ -20,8 +20,14 @@ namespace Agent is
     si
 
     /// The conversation history. It is append-only, so that prompt caching works, and because an API can reject a request whose
-    /// earlier messages were edited.
+    /// earlier messages were edited. The exception is `remove_old_pictures`.
     class CONVERSATION is
+        /// The number of pictures that a new turn can start with.
+        MAX_PICTURES: int static => 8
+
+        /// The number that are left if there were more. Removing several at once keeps the prompt cache useful for longer.
+        KEPT_PICTURES: int static => 2
+
         _messages: LIST[Message]
 
         /// The messages, in order.
@@ -39,6 +45,40 @@ namespace Agent is
 
         /// Adds tool results. All the results for one response have to come together.
         add_results(results: UserBlock[]) => _add_from_user(results)
+
+        /// Replaces the oldest pictures with a line of text, if there are more than `MAX_PICTURES`. Call it only between turns, because
+        /// the next request can't use the prompt cache from the first of them on.
+        remove_old_pictures() is
+            let count = _messages |> map(m => _pictures_in(m)) |> sum()
+
+            if count <= MAX_PICTURES then
+                return
+            fi
+
+            let left mut = count - KEPT_PICTURES
+
+            for message in _messages do
+                if let user: Message.USER = message then
+                    for i in 0..user.blocks.count do
+                        if let block: UserBlock.TOOL_RESULT = user.blocks[i] /\ block.result.picture? /\ left > 0 then
+                            left = left - 1
+                            user.blocks[i] =
+                                UserBlock.TOOL_RESULT(
+                                    block.id,
+                                    TOOL_RESULT("{block.result.text}\n(The picture isn't here any more. To see it, make it again.)", block.result.is_error))
+                        fi
+                    od
+                fi
+            od
+        si
+
+        _pictures_in(message: Message) -> int static =>
+            case message
+            when u: Message.USER then u.blocks |> count(b => _has_picture(b))
+            when a: Message.ASSISTANT then 0
+            esac
+
+        _has_picture(block: UserBlock) -> bool static => if let r: UserBlock.TOOL_RESULT = block then r.result.picture? else false fi
 
         // If a request failed, the last message is still the user's. User and assistant messages have to alternate, so this adds to it.
         _add_from_user(blocks: UserBlock[]) is

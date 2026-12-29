@@ -8,7 +8,7 @@ _make_temporary_directory(template: ARRAY[ubyte]) -> string?
 /// The project's compiler and its program, on Linux. Both run in a sandbox, because the model can change the source and the manifest.
 ///
 /// - files: the files that the agent can use
-class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disposable is
+class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Evaluator, Ghul.Disposable is
     MANIFEST: string static => "ghul-project.json"
 
     // Their timeouts, in milliseconds.
@@ -28,6 +28,12 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
 
     // A temporary directory, which is writable inside the sandbox.
     _temporary_directory: string
+
+    // A temporary directory with the project that `evaluate` compiles. Only its `out` is writable inside the sandbox, because a program
+    // could put a symbolic link in the way of what the agent writes here.
+    _evaluation_directory: string
+    _evaluation_count: int
+
     _analyzer: Process.Child?
 
     // The manifest that the analyzer was started for, and its source globs.
@@ -45,6 +51,12 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
         "environment variable TMPDIR names. It is terminated after {RUN_TIMEOUT_MS / 1000} seconds."
 
     init(..) is
+        _temporary_directory = _make_directory()
+        _evaluation_directory = _make_directory()
+        _source_globs = []
+    si
+
+    _make_directory() -> string static is
         let template = "{IO.Path.get_temp_path().trim_end('/')}/ghul-agent-XXXXXX\u0000"
         let made = _make_temporary_directory(Text.Encoding.utf8.get_bytes(template))
 
@@ -52,13 +64,13 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
             throw Agent.AgentException("a temporary directory can't be made")
         fi
 
-        _temporary_directory = made
-        _source_globs = []
+        return made
     si
 
     dispose() is
         _stop()
         IO.Directory.delete(_temporary_directory, true)
+        IO.Directory.delete(_evaluation_directory, true)
     si
 
     sources() -> Future[Agent.SOURCE_FILE[]] is
@@ -145,9 +157,79 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
             throw ToolException("the project doesn't have a program that can run here. Its manifest needs the kind program and the target native")
         fi
 
+        return await _run_program(directory, name, arguments, input)
+    si
+
+    _run_program(directory: string, name: string, arguments: string[], input: string) -> Future[Agent.RUN_RESULT] is
         let rules = [SANDBOX.read(directory), SANDBOX.memory(MEMORY_LIMIT), SANDBOX.SINGLE_PROCESS_GROUP, SANDBOX.environment_variable("HOME", _temporary_directory)]
 
         return await _run(_sandboxed("{directory}/{name}", arguments, rules), input, RUN_TIMEOUT_MS)
+    si
+
+    evaluate(code: string) -> Future[Agent.Evaluation] is
+        _evaluation_count = _evaluation_count + 1
+
+        // Each picture has a new name, so that an old one can't be taken for it.
+        let picture = "evaluated-{_evaluation_count}.png"
+        let source = Agent.EVALUATION_SOURCE(code, "\"{{Ghul.environment()[\"TMPDIR\"] ?? \"\"}}/{picture}\"")
+        let path = "{_evaluation_directory}/{EVALUATION_MANIFEST.SOURCE}"
+        let output = "{_evaluation_directory}/out"
+
+        try
+            let manifest = EVALUATION_MANIFEST.write(await _effective_manifest(), _files.project, _evaluation_directory)
+
+            IO.File.write_all_text("{_evaluation_directory}/{MANIFEST}", manifest)
+        catch e: Json.ParseException
+            throw ToolException("{MANIFEST} can't be used: {e.message}")
+        yrt
+
+        IO.File.write_all_text(path, source.text)
+        IO.Directory.create_directory(output)
+
+        // Optimizing would take longer than most code runs.
+        let build = _ghul(["build", "--optimise", "0"], [SANDBOX.list(_evaluation_directory), SANDBOX.read("{_evaluation_directory}/{MANIFEST}"), SANDBOX.read(path), SANDBOX.write(output)])
+        let built = await _run(build.in_directory(_evaluation_directory), "", BUILD_TIMEOUT_MS)
+
+        if built.is_timed_out then
+            return Agent.Evaluation.REJECTED("the compiler took too long")
+        elif built.exit_code != 0 then
+            let report = "{built.standard_output}{built.standard_error}".trim()
+
+            return Agent.Evaluation.REJECTED(source.reported(report, path).replace("{_files.project}/", ""))
+        fi
+
+        // The directory's name depends on the project's settings.
+        let program = IO.Directory.get_directories(output) |> find(d => IO.File.exists("{d}/{EVALUATION_MANIFEST.PROGRAM}"))
+
+        if !program? then
+            throw ToolException("the compiler didn't make a program")
+        fi
+
+        let result = await _run_program(program, EVALUATION_MANIFEST.PROGRAM, [], "")
+
+        return Agent.Evaluation.RAN(result, _read_picture(picture))
+    si
+
+    // The manifest with what it inherits from a collection.
+    _effective_manifest() -> Future[string] is
+        _read(MANIFEST)
+
+        let shown = await _run(_ghul(["project", "show"], []), "", BUILD_TIMEOUT_MS)
+
+        if shown.exit_code != 0 then
+            throw ToolException("{MANIFEST} can't be used: {shown.standard_error.trim()}")
+        fi
+
+        return shown.standard_output
+    si
+
+    // A program made this, so it can be anything, such as a symbolic link or a FIFO. `LINUX_FILES` rejects those.
+    _read_picture(name: string) -> ubyte[]? is
+        if !(IO.Directory.get_files(_temporary_directory) |> any(p => p.ends_with("/{name}"))) then
+            return null
+        fi
+
+        return LINUX_FILES(_temporary_directory, [], []).read(name)
     si
 
     // A file of the project as text.

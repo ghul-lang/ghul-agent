@@ -42,6 +42,8 @@ namespace Agent is
         finish_tool_call(result: TOOL_RESULT) is
             if result.is_error then
                 write_line(RED, "  {result.text.split('\n')[0]}")
+            elif let picture = result.picture then
+                write_line(GRAY, "  a picture, {picture.size}")
             fi
         si
 

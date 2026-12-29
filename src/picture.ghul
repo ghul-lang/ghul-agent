@@ -1,0 +1,45 @@
+namespace Agent is
+    use default
+
+    /// A picture that the model can get.
+    ///
+    /// - png: a PNG file
+    /// - width, height: its size in pixels
+    class PICTURE(png: ubyte[] public, width: int public, height: int public) is
+        /// The maximum width and height, in pixels. A service can reject a larger picture.
+        MAX_SIDE: int static => 2_000
+
+        /// The maximum length of the file, in bytes.
+        MAX_BYTES: int static => 1_000_000
+
+        // The signature of a PNG, then the length and the type of its first chunk, IHDR. The width and the height follow it.
+        _START: ubyte[] static => [0x89`ub, 0x50`ub, 0x4E`ub, 0x47`ub, 13ub, 10ub, 26ub, 10ub, 0ub, 0ub, 0ub, 13ub, 0x49`ub, 0x48`ub, 0x44`ub, 0x52`ub]
+
+        /// The size, for the model and the user.
+        size: string => "{width} × {height} pixels"
+
+        /// Reads the size from a PNG file. It returns null if this isn't one. The rest of the file isn't checked.
+        from_png(bytes: ubyte[]) -> PICTURE? static is
+            if bytes.count < _START.count + 8 \/ !(0.._START.count |> all(i => bytes[i] == _START[i])) then
+                return null
+            fi
+
+            let width = _number(bytes, _START.count)
+            let height = _number(bytes, _START.count + 4)
+
+            return if width > 0 /\ height > 0 then PICTURE(bytes, width, height) else null fi
+        si
+
+        /// Why the model can't get this picture, or null if it can.
+        problem: string? =>
+            if width > MAX_SIDE \/ height > MAX_SIDE then
+                "a picture can't be more than {MAX_SIDE} pixels wide or high"
+            elif png.count > MAX_BYTES then
+                "its PNG file has {png.count} bytes, and the maximum is {MAX_BYTES}"
+            else
+                null
+            fi
+
+        _number(bytes: ubyte[], at: int) -> int static => 0..4 |> reduce(0, (n, i) => (n << 8) | int(bytes[at + i]))
+    si
+si

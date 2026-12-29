@@ -16,8 +16,11 @@ namespace Agent is
         /// minutes without one. The newest Claude models reject a request that sets it.
         thinking_tokens: int? public
 
+        /// Whether the model accepts images. If not, it only gets the text of a tool result that has a picture.
+        accepts_images: bool public
+
         send(request: REQUEST) -> Future[ResponseStream] is
-            let sent = await _transport.send(MessagesWriter.write(_name, thinking_tokens, request))
+            let sent = await _transport.send(MessagesWriter.write(_name, thinking_tokens, accepts_images, request))
 
             if let failed: Result.ERROR[TransportResponse, IO.Error] = sent then
                 throw AgentException("the model can't be reached: {failed.error}")
@@ -106,8 +109,9 @@ namespace Agent is
         ///
         /// - name: the model's name
         /// - thinking_tokens: the thinking budget, or null
+        /// - accepts_images: whether to send pictures
         /// - request: what to ask
-        write(name: string, thinking_tokens: int?, request: REQUEST) -> string static is
+        write(name: string, thinking_tokens: int?, accepts_images: bool, request: REQUEST) -> string static is
             let result = Json.object()
 
             Json.set(result, "model", Json.of(name))
@@ -124,7 +128,7 @@ namespace Agent is
 
             Json.set(result, "system", Json.of(request.system_prompt))
             Json.set(result, "tools", Json.array([_tool(t) for t in request.tools]))
-            Json.set(result, "messages", Json.array([_message(m) for m in request.messages]))
+            Json.set(result, "messages", Json.array([_message(m, accepts_images) for m in request.messages]))
 
             return Json.write(result)
         si
@@ -141,9 +145,9 @@ namespace Agent is
             return result
         si
 
-        _message(message: Message) -> Value static =>
+        _message(message: Message, accepts_images: bool) -> Value static =>
             case message
-            when u: Message.USER then _message("user", [_user_block(p) for p in u.blocks])
+            when u: Message.USER then _message("user", [_user_block(p, accepts_images) for p in u.blocks])
             when a: Message.ASSISTANT then _message("assistant", _response_blocks(a.response))
             esac
 
@@ -156,10 +160,10 @@ namespace Agent is
             return result
         si
 
-        _user_block(block: UserBlock) -> Value static =>
+        _user_block(block: UserBlock, accepts_images: bool) -> Value static =>
             case block
             when t: UserBlock.TEXT then _text(t.text)
-            when r: UserBlock.TOOL_RESULT then _result(r.id, r.result)
+            when r: UserBlock.TOOL_RESULT then _result(r.id, r.result, accepts_images)
             esac
 
         _text(text: string) -> Value static is
@@ -171,16 +175,36 @@ namespace Agent is
             return result
         si
 
-        _result(id: string, value: TOOL_RESULT) -> Value static is
+        _result(id: string, value: TOOL_RESULT, accepts_images: bool) -> Value static is
             let result = Json.object()
 
             Json.set(result, "type", Json.of("tool_result"))
             Json.set(result, "tool_use_id", Json.of(id))
-            Json.set(result, "content", Json.of(value.text))
+
+            if accepts_images /\ value.picture? then
+                Json.set(result, "content", Json.array([_text(value.text), _image(value.picture)]))
+            else
+                Json.set(result, "content", Json.of(value.text))
+            fi
 
             if value.is_error then
                 Json.set(result, "is_error", Json.of(true))
             fi
+
+            return result
+        si
+
+        _image(picture: PICTURE) -> Value static is
+            let source = Json.object()
+
+            Json.set(source, "type", Json.of("base64"))
+            Json.set(source, "media_type", Json.of("image/png"))
+            Json.set(source, "data", Json.of(Text.to_base64(picture.png |> ARRAY())))
+
+            let result = Json.object()
+
+            Json.set(result, "type", Json.of("image"))
+            Json.set(result, "source", source)
 
             return result
         si
