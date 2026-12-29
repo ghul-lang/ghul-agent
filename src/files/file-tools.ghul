@@ -32,6 +32,13 @@ namespace Agent is
         numbered(lines: LIST[string], first: int, count: int) -> string static =>
             max(first, 1)::min(first + count - 1, lines.count) |> map(i => "{i}\t{lines[i - 1]}") |> join("\n")
 
+        // Small models sometimes copy the line numbers from `read_file` into a file. No line of ghūl starts like that.
+        check_not_numbered(path: string, text: string) static is
+            if path.ends_with(".ghul") /\ of(text) |> any(l => l.contains('\t') /\ parse[int](l.substring(0, l.index_of("\t")).trim())?) then
+                throw ToolException("the new text has line numbers in it. They aren't part of the file, so leave them out")
+            fi
+        si
+
         join(folder: string, name: string) -> string static =>
             if folder =~ "." \/ folder =~ "" then name else "{folder.trim_end('/')}/{name}" fi
     si
@@ -256,6 +263,8 @@ namespace Agent is
                 throw ToolException("old_text is empty. To make a new file, use create_file")
             fi
 
+            _LINES.check_not_numbered(path, new_text)
+
             if old =~ new_text then
                 throw ToolException("old_text and new_text are the same")
             fi
@@ -325,6 +334,7 @@ namespace Agent is
                 throw ToolException("the text is too long: the most is {MOST_CHARACTERS} characters")
             fi
 
+            _LINES.check_not_numbered(path, text)
             _sources.create(path, text)
 
             return "done{await CHECK.after(path, _compiler)}"

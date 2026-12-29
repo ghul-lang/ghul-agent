@@ -53,6 +53,9 @@ namespace Agent is
         /// The model paused, and goes on when it's asked again.
         PAUSED,
 
+        /// The model wrote a tool call that its service couldn't parse, so it arrived as text. The agent drops the reply and asks again.
+        MALFORMED_CALL,
+
         /// A refusal.
         DECLINED,
 

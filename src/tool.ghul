@@ -83,7 +83,7 @@ namespace Agent is
             parameters |> map(p => Json.get(_values, p.name)) |> filter(v => v?) |> map(v => _shown(Json.as_string(v!) ?? Json.write(v!))) |> join(" ")
 
         _shown(text: string) -> string is
-            let line = text.replace("\n", "↵")
+            let line = text.replace("\n", "\\n")
 
             return if line.length > SHOWN then "{line.substring(0, SHOWN)}…" else line fi
         si

@@ -44,6 +44,17 @@ reads_lines_with_numbers() is
 si
 
 @test()
+refuses_line_numbers_in_source() is
+    let place = use PLAYGROUND()
+    let setup = SETUP(place)
+
+    assert refused(() => setup.edit("second", "2\tsecond\n3\tthird")).contains("line numbers")
+    assert refused(() => setup.run("create_file", "{{\"path\":\"src/two.ghul\",\"text\":\"1\\tuse default\"}}")).contains("line numbers")
+    assert setup.run("create_file", "{{\"path\":\"src/table.txt\",\"text\":\"1\\tone\"}}") =~ "done"
+    assert setup.edit("second", "\tlet x = 1").starts_with("done")
+si
+
+@test()
 long_files_are_cut() is
     let place = use PLAYGROUND()
     let setup = SETUP(place)
