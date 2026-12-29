@@ -88,6 +88,7 @@ status=0
 wait "$agent_id" || status=$?
 [ "$status" = 1 ] || fail "a stop gave $status"
 has out "stopped"
+has out "output (without the stopped response)"
 wait "$service_id"
 has service "closed"
 echo "ok - stops a response"
