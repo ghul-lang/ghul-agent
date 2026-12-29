@@ -228,8 +228,8 @@ namespace Agent is
                 if let value = Json.get(usage, name) then Json.as_long(value) else null fi
 
             if let input = number("input_tokens") then
-                _cached = number("cache_read_input_tokens") ?? 0L
-                _written = number("cache_creation_input_tokens") ?? 0L
+                _cached = number("cache_read_input_tokens") ?? _cached
+                _written = number("cache_creation_input_tokens") ?? _written
                 _input = input + _cached + _written
             fi
 

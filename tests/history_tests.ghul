@@ -174,3 +174,40 @@ writes_the_settings_of_a_model() is
     assert member(request, "output_config") =~ "{{\"effort\":\"medium\"}}"
     assert member(request, "cache_control") =~ "{{\"type\":\"ephemeral\"}}"
 si
+
+// A service that doesn't cache prompts can leave out the counts for it, or have null there. Some only count the input at the end.
+@test()
+counts_tokens_without_a_cache() is
+    let test_project = use TEST_PROJECT()
+    let stream = (first: string, last: string) =>
+        "data: {{\"type\":\"message_start\",\"message\":{{\"usage\":{first}}}}}\n\n"
+        "data: {{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{{\"type\":\"thinking\",\"thinking\":\"hm\",\"signature\":\"\"}}}}\n\n"
+        "data: {{\"type\":\"content_block_stop\",\"index\":0}}\n\n"
+        "data: {{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{{\"type\":\"text\",\"text\":\"ok\"}}}}\n\n"
+        "data: {{\"type\":\"content_block_stop\",\"index\":1}}\n\n"
+        "data: {{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"end_turn\"}},\"usage\":{last}}}\n\n"
+        "data: {{\"type\":\"message_stop\"}}\n\n"
+
+    let cases = [
+        (stream("{{\"input_tokens\":20,\"output_tokens\":0}}", "{{\"output_tokens\":7}}"), "20 0 0 7"),
+        (stream("{{\"input_tokens\":0,\"output_tokens\":0}}", "{{\"input_tokens\":20,\"output_tokens\":7}}"), "20 0 0 7"),
+        (stream("{{\"input_tokens\":20,\"cache_read_input_tokens\":null}}", "{{\"input_tokens\":20,\"output_tokens\":7}}"), "20 0 0 7"),
+        (stream("{{\"input_tokens\":2,\"cache_read_input_tokens\":30,\"cache_creation_input_tokens\":4}}", "{{\"input_tokens\":2,\"output_tokens\":7}}"),
+            "2 30 4 7")
+    ]
+
+    for (text, expected) in cases do
+        let trial = TEST_AGENT(test_project, [ok(text), done()], 50)
+
+        assert reason_of(trial.run_turn("go")) =~ "finished"
+
+        let usage = trial.agent.usage
+        let counts = "{usage.uncached_tokens} {usage.cached_tokens} {usage.written_tokens} {usage.output_tokens}"
+
+        assert counts =~ expected else counts
+
+        // The thinking goes back.
+        trial.run_turn("more")
+        assert member(trial.messages[1], "content").contains("\"thinking\":\"hm\"")
+    od
+si
