@@ -88,6 +88,11 @@ namespace Agent is
 
         _is_use(line: string) -> bool static => (let l = line.trim(); l =~ "" \/ l.starts_with("use ") \/ l.starts_with("//"))
 
+        /// Whether the code defines a type. It only looks at the start of each line.
+        has_types: bool =>
+            _statements |> map(l => l.trim().split(' ')) |>
+            any(words => words.count > 1 /\ (["class", "struct", "trait", "union", "enum"] |> any(k => k =~ words[0])) /\ _first_word(words[1]) !~ "")
+
         /// The names that the code defines or imports. It only looks at the start of each line, so it doesn't find all of them.
         names: string[] is
             let result = LIST[string]()
@@ -172,6 +177,9 @@ namespace Agent is
         // How the compiler starts its message about a name that doesn't exist. The name and a quote follow.
         NOT_FOUND: string static => "symbol not found: '"
 
+        // What the compiler doesn't accept inside a function, which is where the code goes.
+        NOT_IN_CODE: string static => "classes, structs, traits, unions or enums"
+
         _evaluator
         _accepts_images
 
@@ -197,7 +205,8 @@ namespace Agent is
         parameters: PARAMETER[] => [
             PARAMETER.text(
                 "code",
-                "Statements, on several lines if you need them. It can start with `use` lines, and it can define functions. For example: "
+                "Statements, on several lines if you need them. It can start with `use` lines, and it can define functions, but not {NOT_IN_CODE}: "
+                "put those in a file of the project, and use them from here. For example: "
                 "`let c = CLOCK(65); c.text`")
         ]
 
@@ -224,10 +233,18 @@ namespace Agent is
             return
                 case evaluation
                 when rejected: Evaluation.REJECTED then
-                    throw ToolException("it doesn't compile, so nothing ran:\n{rejected.report}{_about_missing(rejected.report, earlier)}")
+                    throw ToolException("it doesn't compile, so nothing ran:\n{rejected.report}{_about_types(code)}{_about_missing(rejected.report, earlier)}")
                 when ran: Evaluation.RAN then _result(ran.result, ran.png)
                 esac
         si
+
+        // What to add if the code defines a type, because the compiler's messages don't say why it can't.
+        _about_types(code: string) -> string =>
+            if EVALUATION_SOURCE(code, "").has_types then
+                "\nThis code can't define {NOT_IN_CODE}. Put those in a file of the project, and use them from here."
+            else
+                ""
+            fi
 
         // What to add if the code uses something that only an earlier call had.
         _about_missing(report: string, earlier: SET[string]) -> string is
