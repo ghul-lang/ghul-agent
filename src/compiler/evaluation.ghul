@@ -1,0 +1,283 @@
+namespace Agent is
+    use default
+    use Concurrency.Future
+
+    /// What evaluating some code did.
+    union Evaluation is
+        /// It didn't compile. `report` is what the compiler reports.
+        REJECTED(report: string);
+
+        /// It ran. `png` is the PNG file of its value, if that is a picture.
+        RAN(result: RUN_RESULT, png: ubyte[]?);
+    si
+
+    /// Runs code that isn't in the project, with the project's definitions. The model decides what the code does, so it has to run in a
+    /// sandbox.
+    trait Evaluator open is
+        /// The sandbox's restrictions, for the model. It can be a few sentences.
+        restrictions: string
+
+        /// Compiles the project together with an `EVALUATION_SOURCE`, and runs that instead of the project's program.
+        ///
+        /// - code: what the model wrote
+        ///
+        /// Throws a `ToolException` if it can't.
+        evaluate(code: string) -> Future[Evaluation]
+    si
+
+    /// The source file that evaluates some code. Compile it together with the project's files, and ignore the compiler's warning
+    /// `top-level-statements-not-run`. Its `@entry` function runs in place of the project's own.
+    ///
+    /// - code: statements, which can start with `use` lines. The value of the last one is the result
+    /// - picture: a path, in ghūl: an expression that gives a string. If the value is a picture, its PNG file is written there
+    class EVALUATION_SOURCE(code: string, picture: string) is
+        /// What this file is called in the compiler's messages that a model gets.
+        NAME: string static => "code"
+
+        USE_DEFAULT: string static => "use default; "
+
+        // The code has to be indented, or the parser takes a function in it for one at the top level.
+        INDENT: int static => 4
+
+        _uses: LIST[string]
+        _statements: LIST[string]
+        _picture
+
+        init(..) is
+            let lines = code.replace("\r", "").split('\n')
+            let count = lines |> take_while(l => _is_use(l)) |> count()
+
+            _uses = lines |> take(count) |> LIST()
+            _statements = lines |> skip(count) |> LIST()
+        si
+
+        /// The text of the file.
+        text: string =>
+            // This is on the first line of the code, so that its `use` lines keep their numbers.
+            "{USE_DEFAULT}{_uses |> join("\n")}\n"
+            "{_before}"
+            "{_statements |> map(l => if l.trim() =~ "" then "\n" else "    {l}\n" fi) |> string()}"
+            "    si)\nsi\n"
+
+        _before: string =>
+            "_show_value[T](run: () -> T) -> Concurrency.Future is\n"
+            "    let value: object? = run()\n\n"
+            "    if let picture: Ghul.Renderable = value then\n"
+            "        for (mime, content) in picture.representations() do\n"
+            "            if mime =~ \"image/png\" then\n"
+            "                IO.File.write_all_bytes({_picture}, content)\n"
+            "                return\n"
+            "            fi\n"
+            "        od\n"
+            "    fi\n\n"
+            "    IO.Std.out.write(\"\\u0002{{Ghul.inspect(value)}}\\n\")\n"
+            "si\n\n"
+            "_show_value(run: () -> void) -> Concurrency.Future is\n"
+            "    run()\n"
+            "si\n\n"
+            "_show_value[T](run: () -> Concurrency.Future[T]) -> Concurrency.Future is\n"
+            "    let value = await run()\n\n"
+            "    await _show_value(() => value)\n"
+            "si\n\n"
+            "_show_value(run: () -> Concurrency.Future) -> Concurrency.Future is\n"
+            "    await run()\n"
+            "si\n\n"
+            "@entry()\n"
+            "_evaluate_code() -> Concurrency.Future is\n"
+            "    await _show_value(() is\n"
+
+        _is_use(line: string) -> bool static => (let l = line.trim(); l =~ "" \/ l.starts_with("use ") \/ l.starts_with("//"))
+
+        /// The names that the code defines or imports. It only looks at the start of each line, so it doesn't find all of them.
+        names: string[] is
+            let result = LIST[string]()
+
+            for line in _uses ++ _statements |> map(l => l.trim()) do
+                if line.starts_with("use ") then
+                    let name = line.substring(4).split('=')[0].trim()
+
+                    result.add(name.substring(name.last_index_of('.') + 1).trim_end(';'))
+                elif line.starts_with("let ") then
+                    // This can be a pattern, such as `(a, b)`, or have a type.
+                    for part in line.substring(4).split('=')[0].split(['(', ')', ',']) do
+                        result.add(_first_word(part.trim()))
+                    od
+                elif line.contains('(') /\ (line.contains("=>") \/ line.ends_with(" is")) then
+                    let name = _first_word(line)
+
+                    if line.substring(name.length).starts_with("(") then
+                        result.add(name)
+                    fi
+                fi
+            od
+
+            return result |> filter(n => n !~ "") |> list()
+        si
+
+        _first_word(text: string) -> string static => text |> take_while(c => c.is_letter_or_digit \/ c == '_') |> string()
+
+        /// Changes the compiler's messages so that they have the positions in the code, and its name as `NAME`.
+        ///
+        /// - report: what the compiler wrote
+        /// - path: this file's path, as the compiler writes it
+        reported(report: string, path: string) -> string =>
+            report.split('\n') |> filter(l => l !~ "!!! failed !!!") |>
+            map(l => if l.starts_with("{path}:") then "{NAME}:{_at(l.substring(path.length + 1))}" else l fi) |> join("\n")
+
+        // A message starts with `7,1..7,5: `.
+        _at(message: string) -> string is
+            let end = message.index_of(':')
+
+            if end < 0 then
+                return message
+            fi
+
+            let positions = message.substring(0, end).trim().split(['.', ',']) |> filter(n => n !~ "") |> map(n => parse[int](n)) |> list()
+
+            if positions.count < 2 \/ !positions[0]? \/ !positions[1]? then
+                return message
+            fi
+
+            let line = positions[0]!
+            let column = positions[1]!
+            let first = Ghul.Math.max(1, _uses.count) + _before.split('\n').count
+            let rest = message.substring(end)
+
+            return
+                if line == 1 then
+                    "1,{Ghul.Math.max(1, column - USE_DEFAULT.length)}{rest}"
+                elif line <= _uses.count then
+                    "{line},{column}{rest}"
+                else
+                    // A position around the code is about its first or last line.
+                    let own = Ghul.Math.min(Ghul.Math.max(line - first, 0), _statements.count - 1);
+
+                    "{own + _uses.count + 1},{Ghul.Math.max(1, column - INDENT)}{rest}"
+                fi
+        si
+
+        /// Splits what the program wrote into its output and its value. The value is null if there isn't one.
+        split(output: string) -> (output: string, value: string?) static is
+            let at = output.last_index_of('\u0002')
+
+            return if at < 0 then (output, null) else (output.substring(0, at), output.substring(at + 1).trim_end()) fi
+        si
+    si
+
+    /// Evaluates code with the project's definitions.
+    ///
+    /// - evaluator: how
+    /// - accepts_images: whether the model gets a picture, or only its size
+    class EVALUATE(evaluator: Evaluator, accepts_images: bool): Tool is
+        // How the compiler starts its message about a name that doesn't exist. The name and a quote follow.
+        NOT_FOUND: string static => "symbol not found: '"
+
+        _evaluator
+        _accepts_images
+
+        // The names that earlier calls defined or imported.
+        _earlier: SET[string]
+
+        name: string => "evaluate"
+        description: string =>
+            "Compiles and runs a few lines of ghūl that can use everything in the project, and gives what they write and the value of the "
+            "last line. The project's own program doesn't run. The project's files are included as they are now, so call the project's own "
+            "functions. Don't copy them into the code, because that tests the copy and not the project. Every call starts afresh: it doesn't "
+            "have the variables, functions and `use` lines that you wrote in earlier calls, so write those again if you need them. Use it to try one function with "
+            "arguments that you choose, instead of changing the program for a test. {_about_pictures} Functions inside other functions, and functions with types "
+            "left out, can't be used from here. {_evaluator.restrictions}"
+
+        _about_pictures: string =>
+            if _accepts_images then
+                "If the last line is a picture, such as a `Raster.IMAGE`, you see it, so you can check what a drawing function draws."
+            else
+                "If the last line is a picture, such as a `Raster.IMAGE`, you get its size, but you can't see it."
+            fi
+
+        parameters: PARAMETER[] => [
+            PARAMETER.text(
+                "code",
+                "Statements, on several lines if you need them. It can start with `use` lines, and it can define functions. For example: "
+                "`let c = CLOCK(65); c.text`")
+        ]
+
+        init(..) is
+            _earlier = SET[string]()
+        si
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            return (await run_with_picture(arguments)).text
+        si
+
+        run_with_picture(arguments: ARGUMENTS) -> Future[TOOL_RESULT] is
+            let code = arguments.text("code")
+
+            if code.trim() =~ "" then
+                throw ToolException("the code is empty")
+            fi
+
+            let evaluation = await _evaluator.evaluate(code)
+            let earlier = _earlier
+
+            _earlier = earlier ++ EVALUATION_SOURCE(code, "").names |> SET()
+
+            return
+                case evaluation
+                when rejected: Evaluation.REJECTED then
+                    throw ToolException("it doesn't compile, so nothing ran:\n{rejected.report}{_about_missing(rejected.report, earlier)}")
+                when ran: Evaluation.RAN then _result(ran.result, ran.png)
+                esac
+        si
+
+        // What to add if the code uses something that only an earlier call had.
+        _about_missing(report: string, earlier: SET[string]) -> string is
+            let missing =
+                report.split('\n') |> filter(l => l.contains(NOT_FOUND)) |>
+                map(l => l.substring(l.index_of(NOT_FOUND) + NOT_FOUND.length).split('\'')[0]) |> filter(n => earlier.contains(n)) |> SET() |> sort() |> list()
+
+            return
+                if missing.count == 0 then
+                    ""
+                else
+                    "\nAn earlier call had {missing |> map(n => "`{n}`") |> join(", ")}, but nothing is kept between calls. Put its definition or its `use` line in this code too."
+                fi
+        si
+
+        _result(ran: RUN_RESULT, png: ubyte[]?) -> TOOL_RESULT is
+            let (output, value) = EVALUATION_SOURCE.split(ran.standard_output)
+            let is_whole = !ran.is_timed_out /\ ran.exit_code == 0
+            let picture = if is_whole /\ png? then PICTURE.from_png(png) else null fi
+            let parts = LIST[string]()
+
+            if output !~ "" then
+                parts.add("The code wrote:\n{output.trim_end('\n')}")
+            fi
+
+            if ran.standard_error !~ "" then
+                parts.add("It wrote to standard error:\n{ran.standard_error.trim_end('\n')}")
+            fi
+
+            if ran.is_timed_out then
+                parts.add("It was terminated, because it took too long.")
+            elif ran.exit_code != 0 then
+                parts.add("It failed. Its exit status is {ran.exit_code}.")
+            elif picture? then
+                parts.add("The value is a picture, {picture.size}.{if let why = picture.problem then " You can't get it, because {why}." else "" fi}")
+            elif png? then
+                parts.add("The value is a picture that isn't a valid PNG file.")
+            elif value? then
+                parts.add("The value is:\n{value}")
+            elif output =~ "" then
+                parts.add("It ran. It didn't write anything, and it has no value.")
+            fi
+
+            let result = TOOL_RESULT(parts |> join("\n"), false)
+
+            if picture? /\ !picture.problem? then
+                result.picture = picture
+            fi
+
+            return result
+        si
+    si
+si

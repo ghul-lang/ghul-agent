@@ -6,7 +6,10 @@ namespace Agent is
     ///
     /// - text: the result, or what went wrong
     /// - is_error: whether the tool couldn't do what was asked
-    class TOOL_RESULT(text: string public, is_error: bool public);
+    class TOOL_RESULT(text: string public, is_error: bool public) is
+        /// A picture, or null. The text has to describe it too, because not every model can get pictures.
+        picture: PICTURE? public
+    si
 
     /// A tool that the model can call.
     trait Tool open is
@@ -26,6 +29,14 @@ namespace Agent is
         ///
         /// Throws a `ToolException` if it can't.
         run(arguments: ARGUMENTS) -> Concurrency.Future[string]
+
+        /// Runs the tool, and gives a result that can have a picture. The agent calls this one. A tool without pictures doesn't have
+        /// to implement it.
+        ///
+        /// Throws a `ToolException` if it can't.
+        run_with_picture(arguments: ARGUMENTS) -> Concurrency.Future[TOOL_RESULT] is
+            return TOOL_RESULT(await run(arguments), false)
+        si
     si
 
     /// A tool parameter.

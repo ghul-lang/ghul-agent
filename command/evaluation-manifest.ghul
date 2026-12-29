@@ -1,0 +1,94 @@
+use default
+use Json.Value
+
+/// Writes the manifest of the project that evaluates some code: the same files and settings, with one more file.
+class EVALUATION_MANIFEST is
+    /// The file with the code.
+    SOURCE: string static => "evaluate.ghul"
+
+    /// The name of the program.
+    PROGRAM: string static => "evaluate"
+
+    init() is si
+
+    /// The manifest's text. It doesn't have commands to run before or after a build.
+    ///
+    /// - manifest: the project's own manifest, with what it inherits
+    /// - project: the project's directory
+    /// - directory: the directory that this manifest is for. It has to be an absolute path without symbolic links
+    write(manifest: string, project: string, directory: string) -> string static is
+        let from = Json.parse(manifest)
+        let result = Json.object()
+        let moved = (path: Value) => Json.of(_moved(Json.as_string(path) ?? "", project, directory))
+        let moved_all = (paths: Value?) => if paths? then [moved(p) for p in Json.as_array(paths) ?? []] else [] fi
+
+        Json.set(result, "name", Json.of(PROGRAM))
+        Json.set(result, "kind", Json.of("program"))
+        Json.set(result, "targets", Json.array([Json.of("native")]))
+        Json.set(result, "sources", Json.array(moved_all(Json.get(from, "sources")) ++ [Json.of(SOURCE)] |> list()))
+
+        for (key, value) in _members(from) do
+            case key
+            when "name", "kind", "targets", "sources", "version", "test", "shell", "inherit", "pre-build", "post-build", "runs", "built-by", "members", "wasm" then
+            when "native" then
+                let native = Json.object()
+
+                for (name, setting) in _members(value) do
+                    if name =~ "link" \/ name =~ "library-paths" then
+                        Json.set(native, name, Json.array(moved_all(setting)))
+                    else
+                        Json.set(native, name, setting)
+                    fi
+                od
+
+                Json.set(result, key, native)
+            when "dependencies" then
+                let dependencies = Json.object()
+
+                for (name, dependency) in _members(value) do
+                    if let path = Json.get(dependency, "path") then
+                        let local = Json.object()
+
+                        for (setting, value) in _members(dependency) do
+                            Json.set(local, setting, if setting =~ "path" then moved(path) else value fi)
+                        od
+
+                        Json.set(dependencies, name, local)
+                    else
+                        Json.set(dependencies, name, dependency)
+                    fi
+                od
+
+                Json.set(result, key, dependencies)
+            when "diagnostics" then
+            else
+                Json.set(result, key, value)
+            esac
+        od
+
+        Json.set(result, "diagnostics", _diagnostics(Json.get(from, "diagnostics") ?? Json.object()))
+
+        return Json.write(result)
+    si
+
+    // The project's settings, without the warning that its own program doesn't run.
+    _diagnostics(from: Value) -> Value static is
+        let result = Json.object()
+
+        for (key, value) in _members(from) do
+            Json.set(result, key, value)
+        od
+
+        let suppressed = if let own = Json.get(from, "suppress") then Json.as_array(own) ?? LIST[Value]() else LIST[Value]() fi
+
+        Json.set(result, "suppress", Json.array(suppressed ++ [Json.of("top-level-statements-not-run")]))
+
+        return result
+    si
+
+    _members(value: Value) -> Collections.Iterable[Collections.KeyValuePair[string, Value]] static => Json.as_object(value) ?? []
+
+    // Source globs can't be absolute, and have to start in the same way as `ghul` writes the paths that it finds.
+    _moved(path: string, project: string, directory: string) -> string static =>
+        if path.starts_with("/") then path else "{IO.Path.get_relative_path(directory, project)}/{path}" fi
+si

@@ -75,16 +75,16 @@ ghul-agent --write src "Add a comment to each function in src/clock.ghul"
 | `--reference <file>` | add a tool that looks things up in this file, such as ghūl's reference |
 | `--address <url>` | the address of the model's service |
 | `--model <name>` | the model's name, if the service has several |
+| `--images` | send pictures to the model. Use it only if the model accepts images |
 | `--thinking` | show the model's thinking |
 | `--thinking-tokens <n>` | set a thinking budget for each response, in tokens. Some services reject this |
 
-A small model doesn't know ghūl. To teach it, give it the guides from
-[ghul-agent-guide](https://github.com/ghul-lang/ghul-agent-guide), and let it look things up in
+The agent tells the model about the mistakes that models often make in ghūl. A small model needs more than that. Give it the
+examples from [ghul-agent-guide](https://github.com/ghul-lang/ghul-agent-guide), and let it look things up in
 [ghūl's reference](https://github.com/ghul-lang/ghul/blob/main/GHUL.md):
 
 ```sh
-ghul-agent --write src --thinking-tokens 800 --reference ghul/GHUL.md \
-    --guide ghul-agent-guide/guide/language.md --guide ghul-agent-guide/guide/examples.md
+ghul-agent --write src --thinking-tokens 800 --reference ghul/GHUL.md --guide ghul-agent-guide/guide/examples.md
 ```
 
 ## what the agent can do
@@ -94,8 +94,24 @@ The model can:
 - list directories, read files and search for text
 - edit a file, create a file, and delete a file that it created
 - compile the project, and run its program
+- run a few lines of ghūl that use the project's functions, and get the value of the last one
 - find a declaration by name, what is in a type, and everything that uses it
 - look something up in a text that you name with `--reference`
+
+### evaluating code
+
+With the tool `evaluate`, the model can try one function without changing your program. For example, it can run
+`time_text(65)` to see the text for 65 minutes. The agent compiles the code together with your project's files, and runs it
+instead of your program. Each call starts afresh, so the model can't use a variable from an earlier call.
+
+If the value is a picture, such as a `Raster.IMAGE` from [ghul-raster](https://github.com/ghul-lang/ghul-raster), the model
+gets the picture. Any type that implements `Ghul.Renderable` and has a PNG image works in the same way. The model only gets
+pictures if you use `--images`, and otherwise it gets the picture's size.
+
+A picture can be up to 2,000 pixels wide and high, and its PNG file up to 1 MB. When you make a new request and the
+conversation has more than 8 pictures, the agent removes all but the last 2 from it.
+
+### what it can change and read
 
 After each change to a source file, the model gets the compiler's errors, so it can correct them. It can't run
 any other program or use the internet.
@@ -107,7 +123,8 @@ It can write only in the directories that you name with `--write`. If you don't 
 agent rejects a path that leaves those directories, whether through `..` or a symbolic link. You can't use `--write` with your
 whole home directory.
 
-The model decides what your project's program does, so the agent runs it in a sandbox, made with Landlock and seccomp:
+The model decides what your project's program does, so the agent runs the program in a sandbox. The code that the model evaluates
+runs in one too. The sandbox uses Landlock and seccomp:
 
 - It can't create a socket, so it can't use the network.
 - It can only read files in the project that aren't hidden, and the system's own programs and libraries.
@@ -115,7 +132,7 @@ The model decides what your project's program does, so the agent runs it in a sa
 - It can't read your environment variables, or send signals to processes outside the sandbox.
 - It has a memory limit of 256 MB and a timeout of 10 seconds.
 
-The compiler runs in a sandbox too: it can write only in the project's `out` directory and the temporary directory. It can't
+The compiler runs in a sandbox too: it can write only in the project's `out` directory and in temporary directories. It can't
 use the network, so build the project once with `ghul build` before you start the agent. That fetches the libraries that
 the project uses.
 
@@ -131,7 +148,7 @@ Name it in your `ghul-project.json`:
     "ghul-runtime": { "version": ">=64.7.0" },
     "ghul-agent": {
         "git": "https://github.com/ghul-lang/ghul-agent",
-        "version": ">=0.4.0"
+        "version": ">=0.5.0"
     }
 }
 ```
@@ -156,15 +173,19 @@ runs on:
 | `Agent.Display` | shows the response, the tool calls and the changes |
 | `Agent.Analyzer` | starts the compiler, and passes requests to it. You need it only for the tools that use the compiler |
 | `Agent.Runner` | compiles the project and runs its program. You need it only for the tool `run` |
+| `Agent.Evaluator` | compiles the project with an extra file, which `Agent.EVALUATION_SOURCE` writes, and runs that. You need it only for the tool `evaluate` |
 
 The library has a display, a system prompt and a prompt loop for a program that runs in a terminal:
 
 - `Agent.TERMINAL_DISPLAY(has_color, shows_thinking)` is a display that writes to standard output.
-- `Agent.SystemPrompt.write(project, writable, can_run, guides)` writes a system prompt for a ghūl project.
+- `Agent.SystemPrompt.write(project, writable, tools, guides)` writes a system prompt for a ghūl project.
 - `Agent.CHAT(agent, sources, terminal)` reads the user's requests. Call `run(read_line)`, with a function that shows a prompt and returns
   the line that the user types.
 
-The files in `command/` implement the other traits for Linux. [ghūl OS](https://github.com/ghul-lang/ghul-os) has its own in `tools/agent/`. To give the model another tool, implement `Agent.Tool`.
+The files in `command/` implement the other traits for Linux. [ghūl OS](https://github.com/ghul-lang/ghul-os) has its own in `tools/agent/`. To give the model another tool, implement `Agent.Tool`. If the tool's result can have a picture, also implement its
+`run_with_picture`.
+
+A model gets pictures only if you set `accepts_images` on `Agent.MESSAGES_MODEL`. If you don't, it gets the text of the result.
 
 If the model can be Gemma, use `Agent.GEMMA_MODEL(model)`. It wraps another model, and detects Gemma's malformed tool calls.
 

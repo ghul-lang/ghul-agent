@@ -1,0 +1,27 @@
+use default
+use Testing
+
+prompt_for(writable: string[], tools: Agent.Tool[]) -> string => Agent.SystemPrompt.write("/a/b", writable, tools, ["the guide"])
+
+@test()
+says_which_files_the_model_can_change() is
+    assert prompt_for([], []).contains("You can't change any files.")
+    assert prompt_for(["/a/b"], []).contains("/a/b. You can change all the files in it.")
+    assert prompt_for(["/a/b/src", "/a/b", "/a/bc"], []).contains("You can change all the files in it, and those in /a/bc.")
+    assert prompt_for(["/a/b/src", "/c"], []).contains("You can change files only in src, /c.")
+si
+
+@test()
+only_mentions_the_tools_that_the_model_has() is
+    let evaluate = Agent.EVALUATE(SIMULATED_EVALUATOR(Agent.Evaluation.REJECTED("")), false)
+    let run = Agent.RUN_PROGRAM(SIMULATED_RUNNER(null, Agent.RUN_RESULT("", "", 0, false)))
+    let neither = prompt_for([], [])
+    let only_run = prompt_for([], [run])
+    let both = prompt_for([], [run, evaluate, Agent.READ_REFERENCE("# a")])
+
+    assert !neither.contains("`run`") /\ !neither.contains("`evaluate`") /\ !neither.contains("`read_reference`")
+    assert neither.contains("You can't run anything")
+    assert only_run.contains("make it happen with `run`, or") /\ !only_run.contains("`evaluate`")
+    assert both.contains("make it happen with `run` or `evaluate`, or") /\ both.contains("`read_reference`")
+    assert both.ends_with("the guide")
+si

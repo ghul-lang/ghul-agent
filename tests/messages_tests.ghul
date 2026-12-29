@@ -210,10 +210,56 @@ responses_from_elsewhere_can_be_sent() is
             Agent.StopReason.TOOL_CALLS, Agent.USAGE(1L, 0L, 1L), null))
     conversation.add_results([Agent.UserBlock.TOOL_RESULT("t", Agent.TOOL_RESULT("a", false))])
 
-    let request = Json.parse(Agent.MessagesWriter.write("m", 500, Agent.REQUEST("", [], conversation.messages, 10)))
+    let request = Json.parse(Agent.MessagesWriter.write("m", 500, false, Agent.REQUEST("", [], conversation.messages, 10)))
 
     assert Json.write(Json.get(request, "thinking")!) =~ "{{\"type\":\"enabled\",\"budget_tokens\":500}}"
     assert Json.write(Json.as_array(Json.get(request, "messages")!)![1]) =~
         "{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"ok\"}},"
         "{{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"list_files\",\"input\":{{}}}}]}}"
+si
+
+// A conversation with a number of pictures, each from its own tool call.
+conversation_with_pictures(count: int) -> Agent.CONVERSATION is
+    let result = Agent.CONVERSATION()
+
+    result.add_text("go")
+
+    for i in 0..count do
+        let call = Agent.ResponseBlock.TOOL_CALL(Agent.TOOL_CALL("t{i}", "evaluate", Json.object(), true))
+        let picture = Agent.TOOL_RESULT("picture {i}", false)
+
+        picture.picture = Agent.PICTURE([1ub, 2ub, 3ub], 5, 6)
+        result.add_response(Agent.RESPONSE([call], Agent.StopReason.TOOL_CALLS, Agent.USAGE(1L, 0L, 1L), null))
+        result.add_results([Agent.UserBlock.TOOL_RESULT("t{i}", picture)])
+    od
+
+    return result
+si
+
+written(conversation: Agent.CONVERSATION, accepts_images: bool) -> string =>
+    Agent.MessagesWriter.write("m", null, accepts_images, Agent.REQUEST("", [], conversation.messages, 10))
+
+@test()
+sends_a_picture_to_a_model_that_accepts_images() is
+    let conversation = conversation_with_pictures(1)
+
+    assert written(conversation, true).contains(
+        "{{\"type\":\"tool_result\",\"tool_use_id\":\"t0\",\"content\":[{{\"type\":\"text\",\"text\":\"picture 0\"}},"
+        "{{\"type\":\"image\",\"source\":{{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"AQID\"}}}}]}}")
+    assert written(conversation, false).contains("{{\"type\":\"tool_result\",\"tool_use_id\":\"t0\",\"content\":\"picture 0\"}}")
+si
+
+@test()
+removes_old_pictures() is
+    let pictures = (conversation: Agent.CONVERSATION) => written(conversation, true).split('"') |> count(s => s =~ "AQID")
+    let few = conversation_with_pictures(8)
+    let many = conversation_with_pictures(9)
+
+    few.remove_old_pictures()
+    assert pictures(few) == 8
+
+    many.remove_old_pictures()
+    assert pictures(many) == 2
+    assert written(many, true).contains("picture 6\\n(The picture isn't here any more.")
+    assert !written(many, true).contains("picture 7\\n(")
 si
