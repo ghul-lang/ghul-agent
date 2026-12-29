@@ -60,12 +60,30 @@ class EVALUATION_MANIFEST is
                 od
 
                 Json.set(result, key, dependencies)
+            when "diagnostics" then
             else
                 Json.set(result, key, value)
             esac
         od
 
+        Json.set(result, "diagnostics", _diagnostics(Json.get(from, "diagnostics") ?? Json.object()))
+
         return Json.write(result)
+    si
+
+    // The project's settings, without the warning that its own program doesn't run.
+    _diagnostics(from: Value) -> Value static is
+        let result = Json.object()
+
+        for (key, value) in _members(from) do
+            Json.set(result, key, value)
+        od
+
+        let suppressed = if let own = Json.get(from, "suppress") then Json.as_array(own) ?? LIST[Value]() else LIST[Value]() fi
+
+        Json.set(result, "suppress", Json.array(suppressed ++ [Json.of("top-level-statements-not-run")]))
+
+        return result
     si
 
     _members(value: Value) -> Collections.Iterable[Collections.KeyValuePair[string, Value]] static => Json.as_object(value) ?? []

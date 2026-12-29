@@ -167,11 +167,13 @@ namespace Agent is
     /// Evaluates code with the project's definitions.
     ///
     /// - evaluator: how
-    class EVALUATE(evaluator: Evaluator): Tool is
+    /// - accepts_images: whether the model gets a picture, or only its size
+    class EVALUATE(evaluator: Evaluator, accepts_images: bool): Tool is
         // How the compiler starts its message about a name that doesn't exist. The name and a quote follow.
         NOT_FOUND: string static => "symbol not found: '"
 
         _evaluator
+        _accepts_images
 
         // The names that earlier calls defined or imported.
         _earlier: SET[string]
@@ -181,9 +183,16 @@ namespace Agent is
             "Compiles and runs a few lines of ghūl that can use everything in the project, and gives what they write and the value of the "
             "last line. The project's own program doesn't run. Every call starts afresh, with the project's files as they are now: it doesn't "
             "have the variables, functions and `use` lines of earlier calls, so the code has to include everything it needs. Use it to try one function with "
-            "arguments that you choose, instead of changing the program for a test. If the value is a picture, such as a `Raster.IMAGE`, "
-            "you get the picture, or its size if you can't get pictures. Functions inside other functions, and functions with types "
+            "arguments that you choose, instead of changing the program for a test. {_about_pictures} Functions inside other functions, and functions with types "
             "left out, can't be used from here. {_evaluator.restrictions}"
+
+        _about_pictures: string =>
+            if _accepts_images then
+                "If the last line is a picture, such as a `Raster.IMAGE`, you see it, so you can check what a drawing function draws."
+            else
+                "If the last line is a picture, such as a `Raster.IMAGE`, you get its size, but you can't see it."
+            fi
+
         parameters: PARAMETER[] => [
             PARAMETER.text(
                 "code",

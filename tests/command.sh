@@ -176,6 +176,7 @@ else
     has request-3 "refused"
     has request-3 'An earlier call had `add`, `square`, but nothing is kept between calls.'
     has request-3 "/etc/passwd is outside"
+    if grep -q "top-level statements will not run" "$directory"/request-*; then fail "it shows a warning about the project's program"; fi
     if grep -q "the program ran" "$directory"/request-*; then fail "it ran the project's program"; fi
     [ ! -e "$directory/project/ran-post-build" ] || fail "it ran the project's commands"
     wait "$service_id"

@@ -111,7 +111,7 @@ read_line(prompt: string) -> Concurrency.Future[string?] is
     return line
 si
 
-tools(sources: Agent.TEXT_FILES, project: LINUX_PROJECT?, reference: string?) -> Agent.Tool[] is
+tools(sources: Agent.TEXT_FILES, project: LINUX_PROJECT?, reference: string?, accepts_images: bool) -> Agent.Tool[] is
     let result = LIST[Agent.Tool]()
 
     if project? then
@@ -120,7 +120,7 @@ tools(sources: Agent.TEXT_FILES, project: LINUX_PROJECT?, reference: string?) ->
         result.add_range(Agent.FileTools.all(sources, compiler))
         result.add_range(Agent.CompilerTools.all(compiler))
         result.add(Agent.RUN_PROGRAM(project))
-        result.add(Agent.EVALUATE(project))
+        result.add(Agent.EVALUATE(project, accepts_images))
     else
         result.add_range(Agent.FileTools.all(sources))
     fi
@@ -163,7 +163,7 @@ entry(args: string[]) -> Concurrency.Future[int] is
         let agent =
             Agent.AGENT(
                 Agent.GEMMA_MODEL(model),
-                tools(sources, if has_sandbox then project else null fi, if let r = options.reference then IO.File.read_all_text(r) else null fi),
+                tools(sources, if has_sandbox then project else null fi, if let r = options.reference then IO.File.read_all_text(r) else null fi, options.accepts_images),
                 SystemPrompt.write(
                     files.project, files.writable |> map(f => SystemPrompt.name_in(files.project, f)) |> list(), has_sandbox, guides),
                 terminal)

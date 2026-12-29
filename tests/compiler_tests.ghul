@@ -238,7 +238,7 @@ png_of(width: int, height: int) -> ubyte[] =>
 @test()
 evaluates_code() is
     let evaluate = (result: Agent.RUN_RESULT, png: ubyte[]?) =>
-        Agent.EVALUATE(SIMULATED_EVALUATOR(Agent.Evaluation.RAN(result, png))).run_with_picture(Agent.ARGUMENTS(Json.parse("{{\"code\":\"a\"}}"))).result
+        Agent.EVALUATE(SIMULATED_EVALUATOR(Agent.Evaluation.RAN(result, png)), true).run_with_picture(Agent.ARGUMENTS(Json.parse("{{\"code\":\"a\"}}"))).result
     let ran = (output: string) => Agent.RUN_RESULT(output, "", 0, false)
 
     assert evaluate(ran("\u000242\n"), null).text =~ "The value is:\n42"
@@ -248,7 +248,7 @@ evaluates_code() is
     assert evaluate(Agent.RUN_RESULT("", "oh no\n", 134, false), null).text =~ "It wrote to standard error:\noh no\nIt failed. Its exit status is 134."
     assert evaluate(Agent.RUN_RESULT("", "", -1, true), null).text =~ "It was terminated, because it took too long."
 
-    let rejected = Agent.EVALUATE(SIMULATED_EVALUATOR(Agent.Evaluation.REJECTED("code:1,1: error")))
+    let rejected = Agent.EVALUATE(SIMULATED_EVALUATOR(Agent.Evaluation.REJECTED("code:1,1: error")), true)
     assert tool_error(() => rejected.run(Agent.ARGUMENTS(Json.parse("{{\"code\":\"a\"}}"))).result).contains("code:1,1: error")
     assert tool_error(() => rejected.run(Agent.ARGUMENTS(Json.parse("{{\"code\":\" \"}}"))).result) =~ "the code is empty"
 
@@ -285,7 +285,7 @@ si
 @test()
 writes_the_manifest_for_evaluated_code() is
     let written = EVALUATION_MANIFEST.write(
-        "{{\"name\":\"a\",\"kind\":\"library\",\"sources\":[\"src/**/*.ghul\"],\"pre-build\":[[\"rm\"]],\"options\":{{\"define\":[\"b\"]}},"
+        "{{\"name\":\"a\",\"kind\":\"library\",\"sources\":[\"src/**/*.ghul\"],\"pre-build\":[[\"rm\"]],\"options\":{{\"define\":[\"b\"]}},\"diagnostics\":{{\"suppress\":[\"g\"]}},"
         "\"native\":{{\"link\":[\"c.o\",\"/d.o\"],\"link-mode\":\"dynamic\"}},"
         "\"dependencies\":{{\"e\":{{\"path\":\"..\"}},\"f\":{{\"version\":\"1.0.0\"}}}}}}",
         "/home/a/project", "/tmp/evaluate")
@@ -294,7 +294,8 @@ writes_the_manifest_for_evaluated_code() is
         "{{\"name\":\"evaluate\",\"kind\":\"program\",\"targets\":[\"native\"],"
         "\"sources\":[\"../../home/a/project/src/**/*.ghul\",\"evaluate.ghul\"],\"options\":{{\"define\":[\"b\"]}},"
         "\"native\":{{\"link\":[\"../../home/a/project/c.o\",\"/d.o\"],\"link-mode\":\"dynamic\"}},"
-        "\"dependencies\":{{\"e\":{{\"path\":\"../../home/a/project/..\"}},\"f\":{{\"version\":\"1.0.0\"}}}}}}"
+        "\"dependencies\":{{\"e\":{{\"path\":\"../../home/a/project/..\"}},\"f\":{{\"version\":\"1.0.0\"}}}},"
+        "\"diagnostics\":{{\"suppress\":[\"g\",\"top-level-statements-not-run\"]}}}}"
 
     assert EVALUATION_MANIFEST.write("{{\"sources\":[\"a.ghul\"]}}", "/tmp/project", "/tmp/evaluate").contains("\"../project/a.ghul\"")
 si
@@ -308,7 +309,7 @@ si
 
 @test()
 says_that_nothing_is_kept_between_calls() is
-    let evaluate = Agent.EVALUATE(SIMULATED_EVALUATOR(Agent.Evaluation.REJECTED("code:1,1: error: symbol not found: 'a'\ncode:1,3: error: symbol not found: 'b'")))
+    let evaluate = Agent.EVALUATE(SIMULATED_EVALUATOR(Agent.Evaluation.REJECTED("code:1,1: error: symbol not found: 'a'\ncode:1,3: error: symbol not found: 'b'")), true)
     let error_of = (code: string) => (
         let arguments = Json.object();
         Json.set(arguments, "code", Json.of(code));
