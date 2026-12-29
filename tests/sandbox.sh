@@ -23,7 +23,7 @@ sandboxed() {
     status=0
     (cd "$folder" && GHUL_AGENT_KEY=a-key timeout 20 "$agent" --sandbox --read=/usr --read=/bin --read=/lib --read=/lib64 \
         --read=/etc/ld.so.cache --write=/dev/null --write="$folder/own" --list="$folder/shown" --read="$folder/shown/open" \
-        --variable=PATH=/usr/bin:/bin "$@") > "$folder/out" 2>&1 || status=$?
+        --environment=PATH=/usr/bin:/bin "$@") > "$folder/out" 2>&1 || status=$?
 }
 
 # What it should be able to do.
@@ -66,7 +66,7 @@ denied "moving a file outside" -- /bin/mv "$folder/other/secret" "$folder/own/"
 denied "another process's environment" -- /bin/cat "/proc/$$/environ"
 denied "a signal to another process" -- /bin/kill -0 $$
 denied "a signal to its parent" -- /bin/sh -c 'kill -0 $PPID'
-denied "a new process group" --one-group -- /usr/bin/setsid --wait /bin/true
+denied "a new process group" --single-process-group -- /usr/bin/setsid --wait /bin/true
 denied "a new namespace" -- /usr/bin/unshare --user /bin/true
 denied "too much memory" --memory=100000000 --read="$hostile" -- "$hostile" memory 200
 allowed "some memory" --memory=100000000 --read="$hostile" -- "$hostile" memory 20

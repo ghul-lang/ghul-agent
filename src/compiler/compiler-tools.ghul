@@ -3,7 +3,7 @@ namespace Agent is
     use Concurrency.Future
 
     /// The tools that use the compiler.
-    class COMPILER_TOOLS is
+    class CompilerTools is
         /// All of them, except the one that runs programs.
         all(compiler: COMPILER) -> Tool[] static => [CHECK(compiler), FIND_SYMBOL(compiler), DESCRIBE(compiler), REFERENCES(compiler)]
 
@@ -11,7 +11,7 @@ namespace Agent is
     si
 
     class CHECK(compiler: COMPILER): Tool is
-        MOST_PROBLEMS: int static => 20
+        MAX_DIAGNOSTICS: int static => 20
 
         _compiler
 
@@ -28,7 +28,7 @@ namespace Agent is
         ///
         /// - path: the file
         /// - compiler: null if there isn't one
-        after(path: string, compiler: COMPILER?) -> Future[string] static is
+        report_after_change(path: string, compiler: COMPILER?) -> Future[string] static is
             if !compiler? \/ !path.ends_with(".ghul") then
                 return ""
             fi
@@ -49,31 +49,31 @@ namespace Agent is
                     ""
                 else
                     "\nBut `==` and `!=` compare references, so two equal strings are different. Use `=~` and `!~` here:"
-                    "{found |> take(MOST_PROBLEMS) |> map(l => "\n{l.name}:{l.line}: {l.text}") |> string()}"
+                    "{found |> take(MAX_DIAGNOSTICS) |> map(l => "\n{l.path}:{l.line}: {l.text}") |> string()}"
                 fi
         si
 
-        /// The problems as text for the model.
-        report(problems: PROBLEM[]) -> string static is
-            if problems.count == 0 then
+        /// The diagnostics as text for the model.
+        report(diagnostics: DIAGNOSTIC[]) -> string static is
+            if diagnostics.count == 0 then
                 return "The compiler doesn't report any errors."
             fi
 
             let result = Text.StringBuilder()
-            let errors = problems |> count(p => p.is_error)
-            let counts = [_counted(errors, "error"), _counted(problems.count - errors, "warning")] |> filter(c => c !~ "") |> join(" and ")
+            let errors = diagnostics |> count(p => p.is_error)
+            let counts = [_counted(errors, "error"), _counted(diagnostics.count - errors, "warning")] |> filter(c => c !~ "") |> join(" and ")
 
             result.append("The compiler reports {counts}:")
 
-            for p in problems |> take(MOST_PROBLEMS) do
-                result.append("\n{p.place.name}:{p.place.line}: {if p.is_error then "error" else "warning" fi}: {p.message}\n    {p.place.text}")
+            for p in diagnostics |> take(MAX_DIAGNOSTICS) do
+                result.append("\n{p.location.path}:{p.location.line}: {if p.is_error then "error" else "warning" fi}: {p.message}\n    {p.location.text}")
             od
 
-            if problems.count > MOST_PROBLEMS then
-                result.append("\n(cut: there are {problems.count - MOST_PROBLEMS} more. Correct these first)")
+            if diagnostics.count > MAX_DIAGNOSTICS then
+                result.append("\n(cut: there are {diagnostics.count - MAX_DIAGNOSTICS} more. Correct these first)")
             fi
 
-            for hint in HINTS.find(problems) do
+            for hint in Hints.find(diagnostics) do
                 result.append("\nHint: {hint}")
             od
 
@@ -85,8 +85,8 @@ namespace Agent is
     si
 
     class FIND_SYMBOL(compiler: COMPILER): Tool is
-        MOST: int static => 30
-        MOST_MEMBERS: int static => 80
+        MAX_SYMBOLS: int static => 30
+        MAX_MEMBERS: int static => 80
 
         _compiler
 
@@ -105,7 +105,7 @@ namespace Agent is
                 throw ToolException("the name is empty")
             fi
 
-            let found = await _compiler.find(name)
+            let found = await _compiler.find_symbols(name)
 
             if found.count == 0 then
                 return "nothing has a name with {name} in it"
@@ -116,18 +116,18 @@ namespace Agent is
             let type_name = found[0].name
             let members =
                 if type_name =~ name.substring(name.last_index_of('.') + 1) then
-                    await _compiler.find("{type_name}.") |> map(d => d.declaration) |> SET() |> LIST()
+                    await _compiler.find_symbols("{type_name}.") |> map(d => d.signature) |> SET() |> LIST()
                 else
                     LIST[string]()
                 fi
 
             // The other names are less useful if this is a type.
-            let most = if members.count > 0 then 5 else MOST fi
-            let result = "{lines |> take(most) |> join("\n")}{if lines.count > most then "\n(cut: there are more)" else "" fi}"
+            let max_symbols = if members.count > 0 then 5 else MAX_SYMBOLS fi
+            let result = "{lines |> take(max_symbols) |> join("\n")}{if lines.count > max_symbols then "\n(cut: there are more)" else "" fi}"
 
             return
                 if members.count > 0 then
-                    "{result}\n\nIn {type_name}:\n{members |> take(MOST_MEMBERS) |> join("\n")}{if members.count > MOST_MEMBERS then "\n(cut: there are more)" else "" fi}"
+                    "{result}\n\nIn {type_name}:\n{members |> take(MAX_MEMBERS) |> join("\n")}{if members.count > MAX_MEMBERS then "\n(cut: there are more)" else "" fi}"
                 else
                     result
                 fi
@@ -135,9 +135,9 @@ namespace Agent is
 
         _shown(found: DECLARATION) -> string is
             let owner = if found.owner =~ "" then "" else ", in {found.owner}" fi
-            let place = if found.place.name =~ "" then "a library" else "{found.place.name}:{found.place.line}" fi
+            let location = if found.location.path =~ "" then "a library" else "{found.location.path}:{found.location.line}" fi
 
-            return "{found.declaration}{owner} ({place})"
+            return "{found.signature}{owner} ({location})"
         si
     si
 
@@ -146,40 +146,40 @@ namespace Agent is
 
         name: string => "describe"
         description: string => "Gives the type and the documentation of a name that is used in the project."
-        parameters: PARAMETER[] => _PLACE.parameters
+        parameters: PARAMETER[] => _SymbolPosition.parameters
 
         run(arguments: ARGUMENTS) -> Future[string] =>
-            _compiler.describe(arguments.text("path"), arguments.number("line") ?? 0, arguments.text("name"))
+            _compiler.describe(arguments.text("path"), arguments.integer("line") ?? 0, arguments.text("name"))
     si
 
     class REFERENCES(compiler: COMPILER): Tool is
-        MOST: int static => 50
+        MAX_REFERENCES: int static => 50
 
         _compiler
 
         name: string => "references"
         description: string => "Finds every line of the project that uses the same thing as a name in a line. Use it before you rename something."
-        parameters: PARAMETER[] => _PLACE.parameters
+        parameters: PARAMETER[] => _SymbolPosition.parameters
 
         run(arguments: ARGUMENTS) -> Future[string] is
-            let found = await _compiler.references(arguments.text("path"), arguments.number("line") ?? 0, arguments.text("name"))
-            let lines = found |> take(MOST) |> map(l => "{l.name}:{l.line}: {l.text}") |> join("\n")
+            let found = await _compiler.references(arguments.text("path"), arguments.integer("line") ?? 0, arguments.text("name"))
+            let lines = found |> take(MAX_REFERENCES) |> map(l => "{l.path}:{l.line}: {l.text}") |> join("\n")
 
             return
                 if found.count == 0 then
                     "nothing uses it"
-                elif found.count > MOST then
-                    "{lines}\n(cut: there are {found.count - MOST} more)"
+                elif found.count > MAX_REFERENCES then
+                    "{lines}\n(cut: there are {found.count - MAX_REFERENCES} more)"
                 else
                     lines
                 fi
         si
     si
 
-    class _PLACE is
+    class _SymbolPosition is
         parameters: PARAMETER[] static => [
             PARAMETER.text("path", "The file."),
-            PARAMETER.number("line", "The line that has the name, from 1."),
+            PARAMETER.integer("line", "The line that has the name, from 1."),
             PARAMETER.text("name", "The name.")
         ]
 
@@ -195,7 +195,7 @@ namespace Agent is
         name: string => "run"
         description: string =>
             "Compiles the project, runs its program, and gives what it writes. Use it to see whether the program does what the user "
-            "asked for. {_runner.limits}"
+            "asked for. {_runner.restrictions}"
         parameters: PARAMETER[] => [
             PARAMETER.optional_text("arguments", "The program's arguments, with spaces between them."),
             PARAMETER.optional_text("input", "What the program can read from standard input.")
@@ -208,9 +208,9 @@ namespace Agent is
 
             let words = (arguments.optional_text("arguments") ?? "").split(' ') |> filter(w => w !~ "") |> list()
             let result = await _runner.run(words, arguments.optional_text("input") ?? "")
-            let end = if result.is_late then "It was terminated, because it took too long." else "Its exit status is {result.exit_code}." fi
-            let output = if result.output =~ "" then "The program didn't write anything." else "The program wrote:\n{result.output}" fi
-            let error = if result.error =~ "" then "" else "\nIt wrote to standard error:\n{result.error}" fi
+            let end = result.state ?? (if result.is_timed_out then "It was terminated, because it took too long." else "Its exit status is {result.exit_code}." fi)
+            let output = if result.standard_output =~ "" then "The program didn't write anything." else "The program wrote:\n{result.standard_output}" fi
+            let error = if result.standard_error =~ "" then "" else "\nIt wrote to standard error:\n{result.standard_error}" fi
 
             return "{output}{error}\n{end}"
         si

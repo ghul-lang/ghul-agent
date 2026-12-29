@@ -2,7 +2,7 @@ namespace Agent is
     use default
 
     /// Writes the system prompt.
-    class INSTRUCTIONS is
+    class SystemPrompt is
         init() is si
 
         /// The system prompt of an agent for a project in ghūl.

@@ -13,11 +13,11 @@ namespace Agent is
 
     /// What a model needs to reply.
     ///
-    /// - instructions: what it's told before the conversation
+    /// - system_prompt: the system prompt
     /// - tools: what it can do. They are the same for the whole conversation
     /// - turns: what was said so far, which starts and ends with the user
-    /// - most_tokens: the most that the reply can have
-    class REQUEST(instructions: string public, tools: Tool[] public, turns: Turn[] public, most_tokens: int public);
+    /// - max_output_tokens: the limit on output tokens
+    class REQUEST(system_prompt: string public, tools: Tool[] public, turns: Turn[] public, max_output_tokens: int public);
 
     /// A streaming reply. Disposing it cancels it.
     trait Reply: Ghul.Disposable open is
@@ -107,8 +107,8 @@ namespace Agent is
 
     /// The token usage of a request.
     ///
-    /// - input: the number in the request
-    /// - cached: how many of those the service had kept from an earlier request
-    /// - output: the number in the reply
-    class USAGE(input: long public, cached: long public, output: long public);
+    /// - input_tokens: the number in the request
+    /// - cached_tokens: how many of those the service read from its prompt cache
+    /// - output_tokens: the number in the reply
+    class USAGE(input_tokens: long public, cached_tokens: long public, output_tokens: long public);
 si

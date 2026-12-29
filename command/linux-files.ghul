@@ -1,6 +1,6 @@
 use default
 use Agent.AgentException
-use Agent.PLACE
+use Agent.RESOLVED_PATH
 use Agent.ToolException
 use Ghul.Result
 
@@ -29,7 +29,7 @@ _set_mode(descriptor: int, mode: uint) -> Result[int, int]
 _make_folder(folder: int, path: string, mode: uint) -> Result[int, int]
 
 @extern("libc", "renameat2", errno = -1)
-_rename(from_folder: int, from: string, to_folder: int, to: string, flags: uint) -> Result[int, int]
+_rename_at(from_folder: int, from: string, to_folder: int, to: string, flags: uint) -> Result[int, int]
 
 @extern("libc", "unlinkat", errno = -1)
 _unlink(folder: int, path: string, flags: int) -> Result[int, int]
@@ -56,25 +56,26 @@ si
 /// the list that it's in, with `openat2`, and the kernel rejects a path that has a symbolic link in it or leaves that folder. So there
 /// is no race (TOCTOU) with another program that changes the folders in between.
 class LINUX_FILES: Agent.Files is
-    // The numbers here are the same for Linux on x86-64 and on Arm.
+    // Linux has the same numbers on x86-64 and Arm. CURRENT_DIRECTORY is AT_FDCWD.
     OPENAT2: long static => 437L
-    HERE: int static => -100
+    CURRENT_DIRECTORY: int static => -100
     WRITE_ONLY: long static => 1L
     CREATE: long static => 0x40L
     EXCLUSIVE: long static => 0x80L
-    NO_WAIT: long static => 0x800L
+    NON_BLOCKING: long static => 0x800L
     CLOSE_ON_EXEC: long static => 0x80000L
     PATH_ONLY: long static => 0x200000L
 
     // RESOLVE_NO_SYMLINKS, RESOLVE_NO_MAGICLINKS and RESOLVE_BENEATH.
     RESOLVE: int static => 2 | 4 | 8
 
+    // ENOENT, EEXIST, EXDEV and ELOOP.
     NOT_FOUND: int static => 2
-    EXISTS: int static => 17
-    LEAVES: int static => 18
-    IS_LINK: int static => 40
+    ALREADY_EXISTS: int static => 17
+    OUTSIDE_ROOT: int static => 18
+    SYMBOLIC_LINK: int static => 40
 
-    MOST_BYTES: long static => 16_000_000L
+    MAX_FILE_BYTES: long static => 16_000_000L
 
     _folders: Agent.FOLDERS
     _roots: MAP[string, DESCRIPTOR]
@@ -111,19 +112,19 @@ class LINUX_FILES: Agent.Files is
     writable: string[] => _folders.writable
 
     list(path: string) -> Agent.ENTRY[] is
-        let folder = use _open(_folders.to_read(_follow(path)), PATH_ONLY, path)
+        let folder = use _open(_folders.to_read(_resolve_links(path)), PATH_ONLY, path)
         let result = LIST[Agent.ENTRY]()
 
         try
             // The descriptor stays the same folder, whatever happens to its name.
-            let here = "/proc/self/fd/{folder.number}/"
+            let descriptor_path = "/proc/self/fd/{folder.number}/"
             let name_of = (p: string) => IO.Path.get_file_name(p) ?? ""
 
-            for name in IO.Directory.get_directories(here) |> map(name_of) do
+            for name in IO.Directory.get_directories(descriptor_path) |> map(name_of) do
                 result.add(Agent.ENTRY(name, !_is_link(folder, name)))
             od
 
-            for name in IO.Directory.get_files(here) |> map(name_of) do
+            for name in IO.Directory.get_files(descriptor_path) |> map(name_of) do
                 result.add(Agent.ENTRY(name, false))
             od
         catch e: IO.IOException
@@ -137,18 +138,18 @@ class LINUX_FILES: Agent.Files is
 
     read(path: string) -> ubyte[] is
         // Without O_NONBLOCK, opening a FIFO can block forever.
-        let file = use _open(_folders.to_read(_follow(path)), NO_WAIT, path)
-        let size = _regular(file, path).size
+        let file = use _open(_folders.to_read(_resolve_links(path)), NON_BLOCKING, path)
+        let size = _regular_file_status(file, path).size
 
-        if size > MOST_BYTES then
+        if size > MAX_FILE_BYTES then
             throw ToolException("{path} is too long: it has {size} bytes")
         fi
 
         let result = LIST[ubyte]()
         let buffer = repeat(0ub, 65_536) |> ARRAY()
 
-        while result.count <= MOST_BYTES do
-            let count = int(_done(_read(file.number, buffer, 65_536w), path))
+        while result.count <= MAX_FILE_BYTES do
+            let count = int(_or_throw(_read(file.number, buffer, 65_536w), path))
 
             if count == 0 then
                 return result
@@ -163,44 +164,44 @@ class LINUX_FILES: Agent.Files is
     si
 
     write(path: string, bytes: ubyte[]) is
-        let place = _folders.to_write(_follow(path))
-        let folder = use _open(_parent(place), PATH_ONLY, path)
-        let name = place.names[place.names.count - 1]
+        let resolved = _folders.to_write(_resolve_links(path))
+        let folder = use _open(_parent(resolved), PATH_ONLY, path)
+        let name = resolved.components[resolved.components.count - 1]
 
         // This checks that it's a file, and not a symbolic link that replaced it a moment ago.
         let file = use _open_from(folder, name, PATH_ONLY, 0, path)
-        let mode = _regular(file, path).mode
+        let mode = _regular_file_status(file, path).mode
 
-        _done(_can_access(folder.number, name, 2, 0), path)
+        _or_throw(_can_access(folder.number, name, 2, 0), path)
 
         // The file is replaced atomically with a rename. If it has a hard link outside the folder, that one isn't changed.
-        let copy = _write_copy(folder, name, bytes, mode, path)
+        let temporary = _write_temporary_file(folder, name, bytes, mode, path)
 
-        _move(folder, copy, name, 0`u, path)
+        _rename(folder, temporary, name, 0`u, path)
     si
 
     create(path: string, bytes: ubyte[]) is
-        let place = _folders.to_write(_follow(path))
-        let folder = use _make_parent(place, path)
-        let name = place.names[place.names.count - 1]
-        let copy = _write_copy(folder, name, bytes, 0x1A4, path)
+        let resolved = _folders.to_write(_resolve_links(path))
+        let folder = use _make_parent(resolved, path)
+        let name = resolved.components[resolved.components.count - 1]
+        let temporary = _write_temporary_file(folder, name, bytes, 0x1A4, path)
 
         // 1 is RENAME_NOREPLACE.
-        _move(folder, copy, name, 1`u, path)
+        _rename(folder, temporary, name, 1`u, path)
     si
 
     delete(path: string) is
-        let place = _folders.to_write(_follow(path))
-        let folder = use _open(_parent(place), PATH_ONLY, path)
-        let name = place.names[place.names.count - 1]
+        let resolved = _folders.to_write(_resolve_links(path))
+        let folder = use _open(_parent(resolved), PATH_ONLY, path)
+        let name = resolved.components[resolved.components.count - 1]
         let file = use _open_from(folder, name, PATH_ONLY, 0, path)
 
-        _regular(file, path)
-        _done(_unlink(folder.number, name, 0), path)
+        _regular_file_status(file, path)
+        _or_throw(_unlink(folder.number, name, 0), path)
     si
 
-    // For tests only: opens a place that was allowed before.
-    open_for_testing(place: PLACE) => _open(place, 0L, place.names |> join("/")).dispose()
+    // For tests only: opens a path that was resolved before.
+    open_for_testing(resolved: RESOLVED_PATH) => _open(resolved, 0L, resolved.components |> join("/")).dispose()
 
     _root(path: string) -> string is
         let result = _real_path(path, 0w)
@@ -210,7 +211,7 @@ class LINUX_FILES: Agent.Files is
         fi
 
         if !_roots.contains_key(result) then
-            let opened = _open_at(OPENAT2, HERE, result, _how(PATH_ONLY, 0, 0), 24L)
+            let opened = _open_at(OPENAT2, CURRENT_DIRECTORY, result, _how(PATH_ONLY, 0, 0), 24L)
 
             if let failed: Result.ERROR[long, int] = opened then
                 throw AgentException("{path} can't be used: {_error_text(failed.error)}")
@@ -223,7 +224,7 @@ class LINUX_FILES: Agent.Files is
     si
 
     // The absolute path without symbolic links. The end of it doesn't have to exist.
-    _follow(path: string) -> string is
+    _resolve_links(path: string) -> string is
         let missing = LIST[string]()
         let start mut = _folders.absolute(path)
 
@@ -241,13 +242,13 @@ class LINUX_FILES: Agent.Files is
         return start
     si
 
-    _parent(place: PLACE) -> PLACE => PLACE(place.root, place.names |> take(place.names.count - 1) |> LIST())
+    _parent(resolved: RESOLVED_PATH) -> RESOLVED_PATH => RESOLVED_PATH(resolved.root, resolved.components |> take(resolved.components.count - 1) |> LIST())
 
-    _open(place: PLACE, flags: long, path: string) -> DESCRIPTOR =>
-        _open_from(_roots[place.root], if place.names.count == 0 then "." else place.names |> join("/") fi, flags, 0, path)
+    _open(resolved: RESOLVED_PATH, flags: long, path: string) -> DESCRIPTOR =>
+        _open_from(_roots[resolved.root], if resolved.components.count == 0 then "." else resolved.components |> join("/") fi, flags, 0, path)
 
     _open_from(folder: DESCRIPTOR, name: string, flags: long, mode: int, path: string) -> DESCRIPTOR =>
-        DESCRIPTOR(int(_done(_open_at(OPENAT2, folder.number, name, _how(flags, mode, RESOLVE), 24L), path)))
+        DESCRIPTOR(int(_or_throw(_open_at(OPENAT2, folder.number, name, _how(flags, mode, RESOLVE), 24L), path)))
 
     // C's struct open_how: three 64-bit numbers.
     _how(flags: long, mode: int, resolve: int) -> ARRAY[ubyte] =>
@@ -256,17 +257,17 @@ class LINUX_FILES: Agent.Files is
             |> ARRAY()
 
     // Opens the folder that a new file goes in, and makes the folders that aren't there.
-    _make_parent(place: PLACE, path: string) -> DESCRIPTOR is
-        let result mut = _open(PLACE(place.root, []), PATH_ONLY, path)
+    _make_parent(resolved: RESOLVED_PATH, path: string) -> DESCRIPTOR is
+        let result mut = _open(RESOLVED_PATH(resolved.root, []), PATH_ONLY, path)
 
-        for name in place.names |> take(place.names.count - 1) do
+        for name in resolved.components |> take(resolved.components.count - 1) do
             let folder = use result
 
             // It's fine if it exists already. If it isn't a folder, opening something in it fails.
             let made = _make_folder(folder.number, name, 0x1FF`u)
 
-            if let failed: Result.ERROR[int, int] = made /\ failed.error != EXISTS then
-                throw ToolException(_reason(failed.error, path))
+            if let failed: Result.ERROR[int, int] = made /\ failed.error != ALREADY_EXISTS then
+                throw ToolException(_error_message(failed.error, path))
             fi
 
             result = _open_from(folder, name, PATH_ONLY, 0, path)
@@ -276,43 +277,43 @@ class LINUX_FILES: Agent.Files is
     si
 
     // Returns the name of a new file in the folder, which has the bytes.
-    _write_copy(folder: DESCRIPTOR, name: string, bytes: ubyte[], mode: int, path: string) -> string is
-        let copy = ".{name}.agent-{_random.next(1_000_000_000)}"
-        let file = use _open_from(folder, copy, WRITE_ONLY | CREATE | EXCLUSIVE, 0x180, path)
+    _write_temporary_file(folder: DESCRIPTOR, name: string, bytes: ubyte[], mode: int, path: string) -> string is
+        let temporary = ".{name}.agent-{_random.next(1_000_000_000)}"
+        let file = use _open_from(folder, temporary, WRITE_ONLY | CREATE | EXCLUSIVE, 0x180, path)
 
         try
             let rest mut = bytes |> ARRAY()
 
             while rest.count > 0 do
-                let count = int(_done(_write(file.number, rest, word(rest.count)), path))
+                let count = int(_or_throw(_write(file.number, rest, word(rest.count)), path))
 
                 rest = rest |> skip(count) |> ARRAY()
             od
 
-            _done(_set_mode(file.number, uint(mode)), path)
+            _or_throw(_set_mode(file.number, uint(mode)), path)
         catch e: ToolException
-            let _ = _unlink(folder.number, copy, 0)
+            let _ = _unlink(folder.number, temporary, 0)
             throw e
         yrt
 
-        return copy
+        return temporary
     si
 
-    _move(folder: DESCRIPTOR, from: string, to: string, flags: uint, path: string) is
-        let moved = _rename(folder.number, from, folder.number, to, flags)
+    _rename(folder: DESCRIPTOR, from: string, to: string, flags: uint, path: string) is
+        let moved = _rename_at(folder.number, from, folder.number, to, flags)
 
         if let failed: Result.ERROR[int, int] = moved then
             let _ = _unlink(folder.number, from, 0)
-            throw ToolException(_reason(failed.error, path))
+            throw ToolException(_error_message(failed.error, path))
         fi
     si
 
     // The size and the permissions of a file. In C's struct statx, the mode is at 28 and the size is at 40.
-    _regular(file: DESCRIPTOR, path: string) -> (size: long, mode: int) is
+    _regular_file_status(file: DESCRIPTOR, path: string) -> (size: long, mode: int) is
         let status = repeat(0ub, 256) |> ARRAY()
 
         // 0x1000 is AT_EMPTY_PATH: the status of the descriptor itself.
-        _done(_status(file.number, "", 0x1000, 0x7FF`u, status), path)
+        _or_throw(_status(file.number, "", 0x1000, 0x7FF`u, status), path)
 
         let mode = int(status[28]) + int(status[29]) * 256
 
@@ -325,20 +326,20 @@ class LINUX_FILES: Agent.Files is
 
     _is_link(folder: DESCRIPTOR, name: string) -> bool => _read_link(folder.number, name, repeat(0ub, 1) |> ARRAY(), 1w) >= 0L
 
-    _done[T](result: Result[T, int], path: string) -> T is
+    _or_throw[T](result: Result[T, int], path: string) -> T is
         if let failed: Result.ERROR[T, int] = result then
-            throw ToolException(_reason(failed.error, path))
+            throw ToolException(_error_message(failed.error, path))
         fi
 
         return result!
     si
 
-    _reason(code: int, path: string) -> string =>
+    _error_message(code: int, path: string) -> string =>
         case code
         when NOT_FOUND then "{path} doesn't exist"
-        when EXISTS then "{path} exists already. To change it, use edit_file"
-        when LEAVES then "{path} leaves the folder that it's in"
-        when IS_LINK then "{path} is a link that can't be used"
+        when ALREADY_EXISTS then "{path} exists already. To change it, use edit_file"
+        when OUTSIDE_ROOT then "{path} leaves the folder that it's in"
+        when SYMBOLIC_LINK then "{path} is a link that can't be used"
         else "{path} can't be used: {_error_text(code)}"
         esac
 si

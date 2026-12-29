@@ -19,17 +19,17 @@ namespace Agent is
         finish(result: TOOL_RESULT)
 
         /// A tool changed a file.
-        show(change: CHANGE)
+        show(change: FILE_CHANGE)
     si
 
     /// A display that doesn't show anything.
-    class SILENT: Display is
+    class NULL_DISPLAY: Display is
         init() is si
 
         write(text: string) is si
         think(text: string) is si
         call(tool: string, summary: string) is si
         finish(result: TOOL_RESULT) is si
-        show(change: CHANGE) is si
+        show(change: FILE_CHANGE) is si
     si
 si

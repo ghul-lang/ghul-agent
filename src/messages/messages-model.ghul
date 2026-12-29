@@ -17,7 +17,7 @@ namespace Agent is
         thinking_tokens: int? public
 
         send(request: REQUEST) -> Future[Reply] is
-            let sent = await _transport.send(MESSAGES_WRITER.write(_name, thinking_tokens, request))
+            let sent = await _transport.send(MessagesWriter.write(_name, thinking_tokens, request))
 
             if let failed: Result.ERROR[TransportReply, IO.Error] = sent then
                 throw AgentException("the model can't be reached: {failed.error}")
@@ -63,18 +63,18 @@ namespace Agent is
 
     class MESSAGES_REPLY(reply: TransportReply): Reply is
         _reply
-        _events: EVENT_READER
+        _events: SSE_PARSER
         _reader: MESSAGES_READER
-        _waiting: Collections.QUEUE[ReplyEvent]
+        _pending: Collections.QUEUE[ReplyEvent]
 
         init(..) is
-            _events = EVENT_READER()
+            _events = SSE_PARSER()
             _reader = MESSAGES_READER()
-            _waiting = Collections.QUEUE[ReplyEvent]()
+            _pending = Collections.QUEUE[ReplyEvent]()
         si
 
         next() -> Future[ReplyEvent] is
-            while _waiting.count == 0 do
+            while _pending.count == 0 do
                 let result = await _reply.read()
 
                 if let failed: Result.ERROR[ubyte[]?, IO.Error] = result then
@@ -87,31 +87,31 @@ namespace Agent is
                     throw AgentException("the model's reply ended early")
                 fi
 
-                for data in _events.add(bytes) do
+                for data in _events.parse(bytes) do
                     if let event = _reader.accept(data) then
-                        _waiting.enqueue(event)
+                        _pending.enqueue(event)
                     fi
                 od
             od
 
-            return _waiting.dequeue()
+            return _pending.dequeue()
         si
 
         dispose() => _reply.dispose()
     si
 
     /// Serializes requests for the Messages API.
-    class MESSAGES_WRITER is
+    class MessagesWriter is
         /// The body of a request.
         ///
         /// - name: the model's name
-        /// - thinking_tokens: the most that it can think with, or null
+        /// - thinking_tokens: the thinking budget, or null
         /// - request: what to ask
         write(name: string, thinking_tokens: int?, request: REQUEST) -> string static is
             let result = Json.object()
 
             Json.set(result, "model", Json.of(name))
-            Json.set(result, "max_tokens", Json.of(request.most_tokens))
+            Json.set(result, "max_tokens", Json.of(request.max_output_tokens))
             Json.set(result, "stream", Json.of(true))
 
             if thinking_tokens? then
@@ -122,7 +122,7 @@ namespace Agent is
                 Json.set(result, "thinking", thinking)
             fi
 
-            Json.set(result, "system", Json.of(request.instructions))
+            Json.set(result, "system", Json.of(request.system_prompt))
             Json.set(result, "tools", Json.array([_tool(t) for t in request.tools]))
             Json.set(result, "messages", Json.array([_turn(t) for t in request.turns]))
 

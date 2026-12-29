@@ -3,17 +3,21 @@ namespace Agent is
 
     /// What a program did.
     ///
-    /// - output: what it wrote, which can be truncated in the middle
-    /// - error: what it wrote to standard error, which can be truncated too
+    /// - standard_output: what it wrote, which can be truncated in the middle
+    /// - standard_error: what it wrote to standard error, which can be truncated too
     /// - exit_code: its exit status
-    /// - is_late: whether it timed out
-    class RUN(output: string public, error: string public, exit_code: int public, is_late: bool public);
+    /// - is_timed_out: whether it timed out
+    class RUN_RESULT(standard_output: string public, standard_error: string public, exit_code: int public, is_timed_out: bool public) is
+        /// What to tell the model in place of the exit status, or null. A runner sets it if there isn't an exit status, for example
+        /// because the program is still running.
+        state: string? public
+    si
 
     /// Compiles the project and runs its program. The model decides what the program does, so it has to run in a
     /// sandbox.
     trait Runner open is
         /// The sandbox's restrictions, for the model. It can be a few sentences.
-        limits: string
+        restrictions: string
 
         /// Compiles the project, and returns null, or what the compiler reports if that fails.
         ///
@@ -26,6 +30,6 @@ namespace Agent is
         /// - input: its standard input
         ///
         /// Throws a `ToolException` if it can't run.
-        run(arguments: string[], input: string) -> Future[RUN]
+        run(arguments: string[], input: string) -> Future[RUN_RESULT]
     si
 si

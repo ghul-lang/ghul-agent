@@ -1,10 +1,10 @@
 namespace Agent is
     use default
 
-    /// Splits a stream of server-sent events into the data of each event. The bytes can be split anywhere.
-    class EVENT_READER is
-        /// The most bytes that one event can have.
-        MOST_BYTES: int static => 16_000_000
+    /// Parses a stream of server-sent events (SSE), and returns the data of each event. The bytes can be split anywhere.
+    class SSE_PARSER is
+        /// The maximum number of bytes in an event.
+        MAX_EVENT_BYTES: int static => 16_000_000
 
         _line: LIST[ubyte]
         _data: LIST[ubyte]
@@ -15,17 +15,17 @@ namespace Agent is
             _data = LIST[ubyte]()
         si
 
-        /// Takes the next bytes, and returns the data of each event that they complete.
+        /// Parses the next bytes, and returns the data of each event that they complete.
         ///
         /// - bytes: what arrived
         ///
         /// Throws an `AgentException` if an event is too long.
-        add(bytes: ubyte[]) -> string[] is
+        parse(bytes: ubyte[]) -> string[] is
             let result = LIST[string]()
 
             for b in bytes do
                 if b != 0x0A`ub then
-                    if _line.count + _data.count >= MOST_BYTES then
+                    if _line.count + _data.count >= MAX_EVENT_BYTES then
                         throw AgentException("the model's reply has an event that is too long")
                     fi
 

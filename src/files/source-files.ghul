@@ -1,38 +1,38 @@
 namespace Agent is
     use default
 
-    // One change that can be undone. `before` is null if the file was created, and `after` if it was deleted.
-    class _STEP(path: string public, before: ubyte[]? public, after: ubyte[]? public);
+    // The undo record of one change. `before` is null if the file was created, and `after` if it was deleted.
+    class _UNDO_RECORD(path: string public, before: ubyte[]? public, after: ubyte[]? public);
 
     /// The project's files as text. It records every change, so that the changes of a turn can be undone.
     ///
     /// - files: the files
     /// - display: shows each change
-    class SOURCE_FILES(files: Files, display: Display) is
-        /// The largest file that can be read, in bytes.
-        MOST_BYTES: int static => 1_000_000
+    class TEXT_FILES(files: Files, display: Display) is
+        /// The maximum size of a file that can be read, in bytes.
+        MAX_FILE_BYTES: int static => 1_000_000
 
         _files
         _display
 
         // The changes of each turn that made any.
-        _turns: LIST[LIST[_STEP]]
-        _steps: LIST[_STEP]
+        _turns: LIST[LIST[_UNDO_RECORD]]
+        _records: LIST[_UNDO_RECORD]
 
         // The files that `create` made, as they were named.
         _created: SET[string]
 
         init(..) is
-            _turns = LIST[LIST[_STEP]]()
-            _steps = LIST[_STEP]()
+            _turns = LIST[LIST[_UNDO_RECORD]]()
+            _records = LIST[_UNDO_RECORD]()
             _created = SET[string]()
         si
 
         /// Starts a new turn, so that `undo` leaves the changes from before.
         begin_turn() is
-            if _steps.count > 0 then
-                _turns.add(_steps)
-                _steps = LIST[_STEP]()
+            if _records.count > 0 then
+                _turns.add(_records)
+                _records = LIST[_UNDO_RECORD]()
             fi
         si
 
@@ -45,7 +45,7 @@ namespace Agent is
         read(path: string) -> string is
             let bytes = _files.read(path)
 
-            if bytes.count > MOST_BYTES then
+            if bytes.count > MAX_FILE_BYTES then
                 throw ToolException("{path} is too long: it has {bytes.count} bytes")
             fi
 
@@ -65,8 +65,8 @@ namespace Agent is
             let after = _encode(text, before)
 
             _files.write(path, after)
-            _steps.add(_STEP(path, before, after))
-            _display.show(CHANGE(path, _decode(before), text))
+            _records.add(_UNDO_RECORD(path, before, after))
+            _display.show(FILE_CHANGE(path, _decode(before), text))
         si
 
         /// Makes a file.
@@ -75,8 +75,8 @@ namespace Agent is
 
             _files.create(path, after)
             _created.add(path)
-            _steps.add(_STEP(path, null, after))
-            _display.show(CHANGE(path, null, text))
+            _records.add(_UNDO_RECORD(path, null, after))
+            _display.show(FILE_CHANGE(path, null, text))
         si
 
         /// Deletes a file that was made with `create`.
@@ -91,8 +91,8 @@ namespace Agent is
 
             _files.delete(path)
             _created.remove(path)
-            _steps.add(_STEP(path, before, null))
-            _display.show(CHANGE(path, _decode(before), null))
+            _records.add(_UNDO_RECORD(path, before, null))
+            _display.show(FILE_CHANGE(path, _decode(before), null))
         si
 
         /// Puts back the files that the last turn changed. A file that was changed again since then is left as it is, and so is
@@ -108,55 +108,55 @@ namespace Agent is
                 return result
             fi
 
-            let steps = _turns[_turns.count - 1]
-            let kept = SET[string]()
-            let done = SET[string]()
+            let records = _turns[_turns.count - 1]
+            let skipped = SET[string]()
+            let restored = SET[string]()
 
             _turns.remove_at(_turns.count - 1)
 
-            for i in 0..steps.count do
-                let step = steps[steps.count - 1 - i]
+            for i in 0..records.count do
+                let record = records[records.count - 1 - i]
 
-                if kept.contains(step.path) then
+                if skipped.contains(record.path) then
                     continue
                 fi
 
                 try
-                    let now = step.after
+                    let now = record.after
 
                     if !now? then
-                        _files.create(step.path, step.before!)
-                        _created.add(step.path)
-                        _display.show(CHANGE(step.path, null, _decode(step.before!)))
+                        _files.create(record.path, record.before!)
+                        _created.add(record.path)
+                        _display.show(FILE_CHANGE(record.path, null, _decode(record.before!)))
 
-                        if done.add(step.path) then
-                            result.add("{step.path}: put back")
+                        if restored.add(record.path) then
+                            result.add("{record.path}: put back")
                         fi
 
                         continue
                     fi
 
-                    if !_equals(_files.read(step.path), now) then
+                    if !_equals(_files.read(record.path), now) then
                         throw ToolException("it was changed since then")
                     fi
 
                     let text = _decode(now)
 
-                    if let before = step.before then
-                        _files.write(step.path, before)
-                        _display.show(CHANGE(step.path, text, _decode(before)))
+                    if let before = record.before then
+                        _files.write(record.path, before)
+                        _display.show(FILE_CHANGE(record.path, text, _decode(before)))
                     else
-                        _files.delete(step.path)
-                        _created.remove(step.path)
-                        _display.show(CHANGE(step.path, text, null))
+                        _files.delete(record.path)
+                        _created.remove(record.path)
+                        _display.show(FILE_CHANGE(record.path, text, null))
                     fi
 
-                    if done.add(step.path) then
-                        result.add("{step.path}: put back")
+                    if restored.add(record.path) then
+                        result.add("{record.path}: put back")
                     fi
                 catch e: ToolException
-                    kept.add(step.path)
-                    result.add("{step.path}: not put back, because {e.message}")
+                    skipped.add(record.path)
+                    result.add("{record.path}: not put back, because {e.message}")
                 yrt
             od
 

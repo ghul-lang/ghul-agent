@@ -31,7 +31,7 @@ END
     # The agent's own builds can't fetch anything.
     (cd "$folder/project" && ghul build) > "$folder/first-build" 2>&1 || true
 
-    timeout 900 "$agent" --project "$folder/project" --write "$folder/project/src" --thinking "$@" "$(cat "$here/$task/ask")" \
+    timeout 900 "$agent" --project "$folder/project" --write "$folder/project/src" --thinking "$@" "$(cat "$here/$task/prompt")" \
         < /dev/null > "$folder/answer" 2>&1 || echo "(exit status $?)" >> "$folder/answer"
 
     result=failed

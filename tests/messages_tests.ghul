@@ -2,16 +2,16 @@ use default
 use Agent.Ending
 use Json.Value
 
-// An agent with pretend replies, and the files of a playground.
-class TRIAL(place: PLAYGROUND, replies: (status: int, text: string)[], size: int) is
-    transport: PRETEND_TRANSPORT
-    record: RECORD
+// An agent with simulated replies, and the files of a test project.
+class TEST_AGENT(place: TEST_PROJECT, replies: (status: int, text: string)[], size: int) is
+    transport: SIMULATED_TRANSPORT
+    record: RECORDING_DISPLAY
     agent: Agent.AGENT
 
     init(..) is
-        transport = PRETEND_TRANSPORT(replies, size)
-        record = RECORD()
-        agent = Agent.AGENT(Agent.MESSAGES_MODEL(transport, "a-model"), Agent.FILE_TOOLS.all(Agent.SOURCE_FILES(place.files, record)), "be brief", record)
+        transport = SIMULATED_TRANSPORT(replies, size)
+        record = RECORDING_DISPLAY()
+        agent = Agent.AGENT(Agent.MESSAGES_MODEL(transport, "a-model"), Agent.FileTools.all(Agent.TEXT_FILES(place.files, record)), "be brief", record)
     si
 
     ask(text: string) -> Ending => agent.ask(text).result
@@ -27,7 +27,7 @@ si
 
 ok(text: string) -> (status: int, text: string) => (status = 200, text = text)
 
-done() -> (status: int, text: string) => ok(REPLY().say("done").end("end_turn"))
+done() -> (status: int, text: string) => ok(STREAM_BUILDER().say("done").end("end_turn"))
 
 reason_of(ending: Ending) -> string =>
     case ending
@@ -38,17 +38,17 @@ reason_of(ending: Ending) -> string =>
 
 @test()
 a_reply_can_be_split_anywhere() is
-    let place = use PLAYGROUND()
-    let first = REPLY()
+    let place = use TEST_PROJECT()
+    let first = STREAM_BUILDER()
         .block("{{\"type\":\"thinking\",\"thinking\":\"\"}}",
-            [REPLY.delta("thinking_delta", "thinking", "hm… 😀"), REPLY.delta("signature_delta", "signature", "s1")])
+            [STREAM_BUILDER.delta("thinking_delta", "thinking", "hm… 😀"), STREAM_BUILDER.delta("signature_delta", "signature", "s1")])
         .block("{{\"type\":\"newer_kind\",\"data\":[1,2]}}", ["{{\"type\":\"newer_delta\",\"x\":1}}"])
         .say("Reading ūü.")
         .call("t1", "read_file", "{{\"path\":\"src/one.ghul\"}}")
         .end("tool_use")
 
     for size in [1, 2, 3, 7, 64, 1_000_000] do
-        let trial = TRIAL(place, [ok(first), done()], size)
+        let trial = TEST_AGENT(place, [ok(first), done()], size)
 
         assert reason_of(trial.ask("go")) =~ "finished"
         assert trial.record.text.to_string() =~ "Reading ūü.done"
@@ -66,8 +66,8 @@ si
 
 @test()
 the_conversation_only_grows() is
-    let place = use PLAYGROUND()
-    let trial = TRIAL(place, [ok(REPLY().call("t1", "list_files", "").end("tool_use")), done(), done()], 50)
+    let place = use TEST_PROJECT()
+    let trial = TEST_AGENT(place, [ok(STREAM_BUILDER().call("t1", "list_files", "").end("tool_use")), done(), done()], 50)
 
     trial.ask("one")
     trial.ask("two")
@@ -87,11 +87,11 @@ si
 
 @test()
 two_calls_give_one_message() is
-    let place = use PLAYGROUND()
+    let place = use TEST_PROJECT()
     let trial =
-        TRIAL(
+        TEST_AGENT(
             place,
-            [ok(REPLY().call("a", "list_files", "{{}}").call("b", "read_file", "{{\"path\":\"nope\"}}").end("tool_use")), done()],
+            [ok(STREAM_BUILDER().call("a", "list_files", "{{}}").call("b", "read_file", "{{\"path\":\"nope\"}}").end("tool_use")), done()],
             9)
 
     trial.ask("go")
@@ -103,7 +103,7 @@ si
 // llama-server starts a block before the last one stops.
 @test()
 blocks_can_overlap() is
-    let place = use PLAYGROUND()
+    let place = use TEST_PROJECT()
     let event = (data: string) => "data: {data}\r\n\r\n"
     let text =
         [
@@ -118,7 +118,7 @@ blocks_can_overlap() is
             "{{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"tool_use\"}}}}",
             "{{\"type\":\"message_stop\"}}"
         ] |> map(event) |> string()
-    let trial = TRIAL(place, [ok(": a comment\n\n{text}"), done()], 11)
+    let trial = TEST_AGENT(place, [ok(": a comment\n\n{text}"), done()], 11)
 
     assert reason_of(trial.ask("go")) =~ "finished"
     assert trial.results[0].text =~ "src/\nreadme.md"
@@ -126,8 +126,8 @@ si
 
 @test()
 arguments_that_are_not_json_do_not_run() is
-    let place = use PLAYGROUND()
-    let trial = TRIAL(place, [ok(REPLY().call("t", "create_file", "{{\"path\":\"src/x\",").end("tool_use")), done()], 30)
+    let place = use TEST_PROJECT()
+    let trial = TEST_AGENT(place, [ok(STREAM_BUILDER().call("t", "create_file", "{{\"path\":\"src/x\",").end("tool_use")), done()], 30)
 
     trial.ask("go")
     assert trial.results[0] =~ (text = "the arguments aren't valid JSON", is_error = true)
@@ -136,9 +136,9 @@ si
 
 @test()
 a_reply_that_was_cut_off_does_not_run() is
-    let place = use PLAYGROUND()
+    let place = use TEST_PROJECT()
     let call = "{{\"path\":\"src/x\",\"text\":\"half\"}}"
-    let trial = TRIAL(place, [ok(REPLY().call("t", "create_file", call).end("max_tokens")), done(), ok(REPLY().say("a").end("max_tokens"))], 30)
+    let trial = TEST_AGENT(place, [ok(STREAM_BUILDER().call("t", "create_file", call).end("max_tokens")), done(), ok(STREAM_BUILDER().say("a").end("max_tokens"))], 30)
 
     assert reason_of(trial.ask("go")) =~ "finished"
     assert trial.results[0].is_error /\ trial.results[0].text.contains("cut off")
@@ -148,18 +148,18 @@ si
 
 @test()
 a_failure_leaves_a_conversation_that_can_go_on() is
-    let place = use PLAYGROUND()
+    let place = use TEST_PROJECT()
     let trial =
-        TRIAL(
+        TEST_AGENT(
             place,
             [
-                ok(REPLY().say("half").cut),
+                ok(STREAM_BUILDER().say("half").truncated),
                 (status = 529, text = "{{\"type\":\"error\",\"error\":{{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}}}"),
                 (status = 502, text = "<html>"),
-                ok("{REPLY().cut}data: {{\"type\":\"error\",\"error\":{{\"message\":\"broke\"}}}}\n\n"),
+                ok("{STREAM_BUILDER().truncated}data: {{\"type\":\"error\",\"error\":{{\"message\":\"broke\"}}}}\n\n"),
                 ok("data: nonsense\n\n"),
-                ok(REPLY().say("no").end("refusal")),
-                ok(REPLY().end("end_turn")),
+                ok(STREAM_BUILDER().say("no").end("refusal")),
+                ok(STREAM_BUILDER().end("end_turn")),
                 done()
             ],
             20)
@@ -178,8 +178,8 @@ si
 
 @test()
 a_request_has_what_the_format_needs() is
-    let place = use PLAYGROUND()
-    let trial = TRIAL(place, [done()], 50)
+    let place = use TEST_PROJECT()
+    let trial = TEST_AGENT(place, [done()], 50)
 
     trial.ask("go")
 
@@ -210,7 +210,7 @@ replies_from_elsewhere_can_be_sent() is
             Agent.StopReason.CALLS, Agent.USAGE(1L, 0L, 1L), null))
     conversation.add_results([Agent.UserPart.RESULT("t", Agent.TOOL_RESULT("a", false))])
 
-    let request = Json.parse(Agent.MESSAGES_WRITER.write("m", 500, Agent.REQUEST("", [], conversation.turns, 10)))
+    let request = Json.parse(Agent.MessagesWriter.write("m", 500, Agent.REQUEST("", [], conversation.turns, 10)))
 
     assert Json.write(Json.get(request, "thinking")!) =~ "{{\"type\":\"enabled\",\"budget_tokens\":500}}"
     assert Json.write(Json.as_array(Json.get(request, "messages")!)![1]) =~

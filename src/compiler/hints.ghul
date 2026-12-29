@@ -2,9 +2,9 @@ namespace Agent is
     use default
 
     /// Hints for common errors in ghūl that a model wrote.
-    class HINTS is
-        // The most that are given at once.
-        MOST: int static => 4
+    class Hints is
+        // The maximum number of hints at once.
+        MAX_HINTS: int static => 4
 
         // Each matches a diagnostic whose message contains the first text, in a line that contains the second.
         _all: (message: string, line: string, advice: string)[] static => [
@@ -63,13 +63,13 @@ namespace Agent is
 
         init() is si
 
-        /// The advice for some problems.
-        find(problems: PROBLEM[]) -> string[] static =>
+        /// The advice for some diagnostics.
+        find(diagnostics: DIAGNOSTIC[]) -> string[] static =>
             _all
-                |> filter(h => problems |> any(p => p.message.contains(h.message) /\ p.place.text.contains(h.line)))
+                |> filter(h => diagnostics |> any(p => p.message.contains(h.message) /\ p.location.text.contains(h.line)))
                 |> map(h => h.advice)
                 |> SET()
-                |> take(MOST)
+                |> take(MAX_HINTS)
                 |> list()
     si
 si

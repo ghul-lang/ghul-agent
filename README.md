@@ -139,9 +139,9 @@ Name it in your `ghul-project.json`:
 An `Agent.AGENT` needs a model, tools, a system prompt, and a display:
 
 ```ghul
-let sources = Agent.SOURCE_FILES(files, display)
+let sources = Agent.TEXT_FILES(files, display)
 let model = Agent.MESSAGES_MODEL(transport, "default")
-let agent = Agent.AGENT(model, Agent.FILE_TOOLS.all(sources), "You are a coding agent.", display)
+let agent = Agent.AGENT(model, Agent.FileTools.all(sources), "You are a coding agent.", display)
 
 let ending = await agent.ask("Add a comment to each function in src/clock.ghul")
 ```
@@ -159,8 +159,8 @@ runs on:
 
 The library has a display, a system prompt and a prompt loop for a program that runs in a terminal:
 
-- `Agent.TERMINAL(has_color, shows_thinking)` is a display that writes to standard output.
-- `Agent.INSTRUCTIONS.write(project, writable, can_run, guides)` writes a system prompt for a ghūl project.
+- `Agent.TERMINAL_DISPLAY(has_color, shows_thinking)` is a display that writes to standard output.
+- `Agent.SystemPrompt.write(project, writable, can_run, guides)` writes a system prompt for a ghūl project.
 - `Agent.CHAT(agent, sources, terminal)` reads the user's requests. Call `run(read_line)`, with a function that shows a prompt and returns
   the line that the user types.
 

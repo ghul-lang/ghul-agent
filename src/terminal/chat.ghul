@@ -6,7 +6,7 @@ namespace Agent is
     ///
     /// - agent: the agent, whose display is the terminal
     /// - sources: the files that it changes
-    class CHAT(agent: AGENT, sources: SOURCE_FILES, terminal: TERMINAL) is
+    class CHAT(agent: AGENT, sources: TEXT_FILES, terminal: TERMINAL_DISPLAY) is
         /// Does one turn, and returns whether the model finished.
         turn(request: string) -> Future[bool] is
             let time = Time.Stopwatch.start_new()
@@ -18,13 +18,13 @@ namespace Agent is
             terminal.end_line()
 
             case ending
-            when f: Ending.FAILED then terminal.line(TERMINAL.RED, f.reason)
-            when Ending.STOPPED then terminal.line(TERMINAL.RED, "stopped")
+            when f: Ending.FAILED then terminal.write_line(TERMINAL_DISPLAY.RED, f.reason)
+            when Ending.STOPPED then terminal.write_line(TERMINAL_DISPLAY.RED, "stopped")
             when Ending.FINISHED then
             esac
 
-            terminal.line(
-                TERMINAL.GRAY,
+            terminal.write_line(
+                TERMINAL_DISPLAY.GRAY,
                 "{agent.requests} requests, {agent.input_tokens} tokens in the last one, {agent.output_tokens} written, "
                 "{time.elapsed_milliseconds / 1000L} s")
 
@@ -36,10 +36,10 @@ namespace Agent is
             let result = sources.undo()
 
             if result.count == 0 then
-                terminal.line(TERMINAL.GRAY, "there isn't anything to undo")
+                terminal.write_line(TERMINAL_DISPLAY.GRAY, "there isn't anything to undo")
             else
                 for r in result do
-                    terminal.line(TERMINAL.GRAY, r)
+                    terminal.write_line(TERMINAL_DISPLAY.GRAY, r)
                 od
 
                 agent.note("(The user undid your last changes. {result |> join("; ")}.)")
@@ -50,7 +50,7 @@ namespace Agent is
         ///
         /// - read_line: shows a prompt, and returns the line that the user types, or null at the end
         run(read_line: (string) -> Future[string?]) -> Future is
-            terminal.line(TERMINAL.GRAY, "Ctrl-C stops a reply, /undo puts back the last changes, and /quit ends this.")
+            terminal.write_line(TERMINAL_DISPLAY.GRAY, "Ctrl-C stops a reply, /undo puts back the last changes, and /quit ends this.")
 
             do
                 terminal.end_line()

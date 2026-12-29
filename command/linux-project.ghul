@@ -12,37 +12,37 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
     MANIFEST: string static => "ghul-project.json"
 
     // Their timeouts, in milliseconds.
-    BUILD_TIME: int static => 180_000
-    RUN_TIME: int static => 10_000
+    BUILD_TIMEOUT_MS: int static => 180_000
+    RUN_TIMEOUT_MS: int static => 10_000
 
     // The program's memory limit, in bytes.
-    MEMORY: long static => 256_000_000L
+    MEMORY_LIMIT: long static => 256_000_000L
 
-    // The output is truncated in the middle to this many characters at each end.
-    MOST_OUTPUT: int static => 4_000
+    // The output is truncated in the middle to this many bytes at each end.
+    MAX_BYTES_AT_EACH_END: int static => 4_000
 
-    // The longest reply of the analyzer, in characters.
-    REPLY_LIMIT: int static => 100_000_000
+    // The maximum length of a response from the analyzer, in characters.
+    MAX_RESPONSE_LENGTH: int static => 100_000_000
 
     _files
 
     // A temporary directory, which is writable inside the sandbox.
-    _work: string
+    _temporary_directory: string
     _analyzer: Process.Child?
 
     // The manifest that the analyzer was started for, and its source globs.
     _manifest: string?
-    _patterns: string[]
+    _source_globs: string[]
 
     // The number of requests, and whether the last one still waits for its reply.
-    _asked: int
+    _request_count: int
     _is_waiting: bool
 
     session: int
 
-    limits: string =>
+    restrictions: string =>
         "The program doesn't have a network, and can only read files in the project. It can only write files in the folder that the "
-        "environment variable TMPDIR names. It is terminated after {RUN_TIME / 1000} seconds."
+        "environment variable TMPDIR names. It is terminated after {RUN_TIMEOUT_MS / 1000} seconds."
 
     init(..) is
         let template = "{IO.Path.get_temp_path().trim_end('/')}/ghul-agent-XXXXXX\u0000"
@@ -52,16 +52,16 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
             throw Agent.AgentException("a temporary folder can't be made")
         fi
 
-        _work = made
-        _patterns = []
+        _temporary_directory = made
+        _source_globs = []
     si
 
     dispose() is
         _stop()
-        IO.Directory.delete(_work, true)
+        IO.Directory.delete(_temporary_directory, true)
     si
 
-    sources() -> Future[Agent.SOURCE[]] is
+    sources() -> Future[Agent.SOURCE_FILE[]] is
         let manifest = _read(MANIFEST)
 
         if !_analyzer? \/ _analyzer.exit_code? \/ !(_manifest? /\ _manifest =~ manifest) then
@@ -71,28 +71,28 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
             session = session + 1
         fi
 
-        let result = LIST[Agent.SOURCE]()
+        let result = LIST[Agent.SOURCE_FILE]()
 
-        for name in PATTERNS.find(_files, _patterns) do
-            result.add(Agent.SOURCE(name, "{_files.project}/{name}", _read(name)))
+        for name in Globs.find(_files, _source_globs) do
+            result.add(Agent.SOURCE_FILE(name, "{_files.project}/{name}", _read(name)))
         od
 
         return result
     si
 
-    ask(request: string) -> Future[string] is
+    send(request: string) -> Future[string] is
         let child = _analyzer!
 
-        _asked = _asked + 1
+        _request_count = _request_count + 1
         _is_waiting = true
-        Concurrency.detach(_limit(child, _asked))
+        Concurrency.detach(_enforce_timeout(child, _request_count))
 
         let _ = await child.input.send_line(request)
         let reply: string? mut = null
 
         // The first line is the analyzer's list of capabilities.
         do
-            reply = await child.output.receive_line(REPLY_LIMIT) ?? null
+            reply = await child.output.receive_line(MAX_RESPONSE_LENGTH) ?? null
 
             if !reply? \/ (Ghul.Repl.ANALYSIS_MESSAGES.kind_of(reply) ?? "") !~ "listen" then
                 break
@@ -110,10 +110,10 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
     si
 
     // Kills the analyzer if a request times out.
-    _limit(child: Process.Child, request: int) -> Future is
-        await Concurrency.sleep(BUILD_TIME)
+    _enforce_timeout(child: Process.Child, request: int) -> Future is
+        await Concurrency.sleep(BUILD_TIMEOUT_MS)
 
-        if _is_waiting /\ _asked == request then
+        if _is_waiting /\ _request_count == request then
             child.kill_tree()
         fi
     si
@@ -125,19 +125,19 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
 
         IO.Directory.create_directory(folder)
 
-        let result = await _run(_ghul(["build"], [SANDBOX.write(folder)]), "", BUILD_TIME)
+        let result = await _run(_ghul(["build"], [SANDBOX.write(folder)]), "", BUILD_TIMEOUT_MS)
 
         return
-            if result.is_late then
+            if result.is_timed_out then
                 "the compiler took too long"
             elif result.exit_code != 0 then
-                "{result.output}{result.error}".trim()
+                "{result.standard_output}{result.standard_error}".trim()
             else
                 null
             fi
     si
 
-    run(arguments: string[], input: string) -> Future[Agent.RUN] is
+    run(arguments: string[], input: string) -> Future[Agent.RUN_RESULT] is
         let name = Json.as_string(Json.get(Json.parse(_read(MANIFEST)), "name") ?? Json.of("")) ?? ""
         let folder = "{_files.project}/out/native"
 
@@ -145,27 +145,27 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
             throw ToolException("the project doesn't have a program that can run here. Its manifest needs the kind program and the target native")
         fi
 
-        let limits = [SANDBOX.read(folder), SANDBOX.memory(MEMORY), SANDBOX.ONE_GROUP, SANDBOX.variable("HOME", _work)]
+        let rules = [SANDBOX.read(folder), SANDBOX.memory(MEMORY_LIMIT), SANDBOX.SINGLE_PROCESS_GROUP, SANDBOX.environment_variable("HOME", _temporary_directory)]
 
-        return await _run(_sandboxed("{folder}/{name}", arguments, limits), input, RUN_TIME)
+        return await _run(_sandboxed("{folder}/{name}", arguments, rules), input, RUN_TIMEOUT_MS)
     si
 
     // A file of the project as text.
     _read(name: string) -> string => Text.Encoding.utf8.get_string(_files.read(name) |> ARRAY())
 
     _start() -> Future is
-        let arguments = "{_work}/arguments"
-        let patterns = "{_work}/patterns"
-        let made = await _run(_ghul(["project", "response-file", "--output", arguments, "--source-globs", patterns], []), "", BUILD_TIME)
-        let found = await _run(_ghul(["project", "compiler", "--json"], []), "", BUILD_TIME)
+        let arguments = "{_temporary_directory}/arguments"
+        let globs = "{_temporary_directory}/patterns"
+        let response_file = await _run(_ghul(["project", "response-file", "--output", arguments, "--source-globs", globs], []), "", BUILD_TIMEOUT_MS)
+        let compiler_command = await _run(_ghul(["project", "compiler", "--json"], []), "", BUILD_TIMEOUT_MS)
 
-        if made.exit_code != 0 \/ found.exit_code != 0 then
-            throw ToolException("{MANIFEST} can't be used: {"{made.error}{found.error}".trim()}")
+        if response_file.exit_code != 0 \/ compiler_command.exit_code != 0 then
+            throw ToolException("{MANIFEST} can't be used: {"{response_file.standard_error}{compiler_command.standard_error}".trim()}")
         fi
 
-        let compiler = Json.as_array(Json.parse(found.output))! |> map(v => Json.as_string(v)!) |> LIST()
+        let compiler = Json.as_array(Json.parse(compiler_command.standard_output))! |> map(v => Json.as_string(v)!) |> LIST()
 
-        _patterns = IO.File.read_all_lines(patterns)
+        _source_globs = IO.File.read_all_lines(globs)
         compiler.add("--analyse")
         compiler.add("@{arguments}")
 
@@ -188,11 +188,11 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
         let cache = "{Ghul.environment()["XDG_CACHE_HOME"] ?? "{home}/.cache"}/ghul-cli"
         let result = LIST[string]()
 
-        result.add(SANDBOX.variable("HOME", home))
+        result.add(SANDBOX.environment_variable("HOME", home))
         result.add(SANDBOX.read(cache))
 
-        if let place = Ghul.environment()["XDG_CACHE_HOME"] then
-            result.add(SANDBOX.variable("XDG_CACHE_HOME", place))
+        if let cache_home = Ghul.environment()["XDG_CACHE_HOME"] then
+            result.add(SANDBOX.environment_variable("XDG_CACHE_HOME", cache_home))
         fi
 
         return result
@@ -211,33 +211,33 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
     si
 
     _sandboxed(program: string, arguments: string[], more: string[]) -> Process.Command is
-        let limits = LIST[string]()
+        let rules = LIST[string]()
 
-        limits.add("--sandbox")
+        rules.add("--sandbox")
 
         for path in ["/usr", "/lib", "/lib64", "/bin", "/etc/ld.so.cache", "/dev/urandom", "/dev/random", "/dev/zero", "/proc/stat"] do
-            limits.add(SANDBOX.read(path))
+            rules.add(SANDBOX.read(path))
         od
 
-        limits.add(SANDBOX.write("/dev/null"))
-        limits.add(SANDBOX.write(_work))
-        limits.add(SANDBOX.variable("TMPDIR", _work))
-        limits.add(SANDBOX.variable("PATH", "/usr/bin:/bin"))
-        limits.add(SANDBOX.variable("LANG", "C.UTF-8"))
+        rules.add(SANDBOX.write("/dev/null"))
+        rules.add(SANDBOX.write(_temporary_directory))
+        rules.add(SANDBOX.environment_variable("TMPDIR", _temporary_directory))
+        rules.add(SANDBOX.environment_variable("PATH", "/usr/bin:/bin"))
+        rules.add(SANDBOX.environment_variable("LANG", "C.UTF-8"))
 
         // The project's directory can be listed, but hidden files can't be read.
-        limits.add(SANDBOX.list(_files.project))
+        rules.add(SANDBOX.list(_files.project))
 
         for entry in _files.list(".") do
-            limits.add(SANDBOX.read("{_files.project}/{entry.name}"))
+            rules.add(SANDBOX.read("{_files.project}/{entry.name}"))
         od
 
-        limits.add_range(more)
-        limits.add("--")
-        limits.add(program)
-        limits.add_range(arguments)
+        rules.add_range(more)
+        rules.add("--")
+        rules.add(program)
+        rules.add_range(arguments)
 
-        return Process.Command("/proc/self/exe", limits).in_directory(_files.project)
+        return Process.Command("/proc/self/exe", rules).in_directory(_files.project)
     si
 
     _started(result: Ghul.Result[Process.Child, IO.Error]) -> Process.Child static =>
@@ -247,18 +247,18 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
             result!
         fi
 
-    _run(command: Process.Command, input: string, time: int) -> Future[Agent.RUN] is
+    _run(command: Process.Command, input: string, timeout_ms: int) -> Future[Agent.RUN_RESULT] is
         let child = use _started(await Process.start(command))
         let output = _collect(child.output)
         let error = _collect(child.error)
         let sent = _send(child, input)
-        let code = await child.wait(time)
+        let code = await child.wait(timeout_ms)
 
         // A child process can still be running, and hold the pipe open.
         child.kill_tree()
         await sent
 
-        return Agent.RUN(await output, await error, code ?? -1, !code?)
+        return Agent.RUN_RESULT(await output, await error, code ?? -1, !code?)
     si
 
     _send(child: Process.Child, input: string) -> Future is
@@ -278,12 +278,12 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
 
         while let count: Ghul.Result.OK[int, IO.Error] = await from.receive() /\ count.value > 0 do
             for b in from.input.take(from.input.count) do
-                if start.count < MOST_OUTPUT then start.add(b) else end.add(b) fi
+                if start.count < MAX_BYTES_AT_EACH_END then start.add(b) else end.add(b) fi
             od
 
-            if end.count > MOST_OUTPUT then
-                left_out = left_out + long(end.count - MOST_OUTPUT)
-                end.remove_range(0, end.count - MOST_OUTPUT)
+            if end.count > MAX_BYTES_AT_EACH_END then
+                left_out = left_out + long(end.count - MAX_BYTES_AT_EACH_END)
+                end.remove_range(0, end.count - MAX_BYTES_AT_EACH_END)
             fi
         od
 
@@ -299,17 +299,17 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Ghul.Disp
 si
 
 /// Expands a project's source globs.
-class PATTERNS is
+class Globs is
     init() is si
 
     /// The paths of the files, from the project's folder. Hidden files, and files outside the project, are left out.
     ///
     /// - files: the files that the agent can use
-    /// - patterns: paths in which `*` is any name or a part of one, and `**` any number of folders
-    find(files: LINUX_FILES, patterns: string[]) -> string[] static is
+    /// - globs: paths in which `*` is any name or a part of one, and `**` any number of folders
+    find(files: LINUX_FILES, globs: string[]) -> string[] static is
         let result = SET[string]()
 
-        for p in patterns do
+        for p in globs do
             _find(files, "", p.split('/') |> filter(n => n !~ ".") |> list(), result)
         od
 
@@ -330,7 +330,7 @@ class PATTERNS is
             od
         when [name, ..rest] then
             for e in files.list(if folder =~ "" then "." else folder fi) do
-                if _fits(e.name, name) then
+                if _matches(e.name, name) then
                     if rest.count == 0 /\ !e.is_folder then
                         found.add("{folder}{e.name}")
                     elif rest.count > 0 /\ e.is_folder then
@@ -341,7 +341,7 @@ class PATTERNS is
         esac
     si
 
-    _fits(name: string, pattern: string) -> bool static is
+    _matches(name: string, pattern: string) -> bool static is
         let star = pattern.index_of('*')
 
         if star < 0 then
@@ -352,6 +352,6 @@ class PATTERNS is
 
         return
             name.length >= star /\ name.starts_with(pattern.substring(0, star)) /\
-            (star::name.length |> any(i => _fits(name.substring(i), rest)))
+            (star::name.length |> any(i => _matches(name.substring(i), rest)))
     si
 si

@@ -32,9 +32,9 @@ namespace Agent is
     ///
     /// - name: its name
     /// - description: what it is, for the model
-    /// - is_number: whether it's a whole number. If not, it's text
+    /// - is_integer: whether it's an integer. If not, it's a string
     /// - is_required: whether the model has to give it
-    class PARAMETER(name: string public, description: string public, is_number: bool public, is_required: bool public) is
+    class PARAMETER(name: string public, description: string public, is_integer: bool public, is_required: bool public) is
         /// A required string.
         text(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, false, true)
 
@@ -42,10 +42,10 @@ namespace Agent is
         optional_text(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, false, false)
 
         /// A required integer.
-        number(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, true, true)
+        integer(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, true, true)
 
         /// An optional integer.
-        optional_number(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, true, false)
+        optional_integer(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, true, false)
 
         /// The JSON Schema for the arguments of a tool.
         schema(parameters: PARAMETER[]) -> Value static is
@@ -54,7 +54,7 @@ namespace Agent is
             for p in parameters do
                 let property = Json.object()
 
-                Json.set(property, "type", Json.of(if p.is_number then "integer" else "string" fi))
+                Json.set(property, "type", Json.of(if p.is_integer then "integer" else "string" fi))
                 Json.set(property, "description", Json.of(p.description))
                 Json.set(properties, p.name, property)
             od
@@ -73,8 +73,8 @@ namespace Agent is
     ///
     /// - values: a JSON object
     class ARGUMENTS(values: Value) is
-        // The longest that a summary shows of one argument.
-        SHOWN: int static => 60
+        // The maximum length of one argument in a summary.
+        MAX_SUMMARY_LENGTH: int static => 60
 
         _values
 
@@ -85,12 +85,12 @@ namespace Agent is
         _shown(text: string) -> string is
             let line = text.replace("\n", "\\n")
 
-            return if line.length > SHOWN then "{line.substring(0, SHOWN)}…" else line fi
+            return if line.length > MAX_SUMMARY_LENGTH then "{line.substring(0, MAX_SUMMARY_LENGTH)}…" else line fi
         si
 
-        /// An argument that has to be there.
+        /// A required argument.
         ///
-        /// Throws a `ToolException` if it isn't, or isn't text.
+        /// Throws a `ToolException` if it is missing, or isn't a string.
         text(name: string) -> string is
             let result = optional_text(name)
 
@@ -103,7 +103,7 @@ namespace Agent is
 
         /// An argument, or null if it isn't there.
         ///
-        /// Throws a `ToolException` if it isn't text.
+        /// Throws a `ToolException` if it isn't a string.
         optional_text(name: string) -> string? is
             let value = Json.get(_values, name)
 
@@ -118,10 +118,10 @@ namespace Agent is
             throw ToolException("the argument {name} has to be text")
         si
 
-        /// A whole number, or null if it isn't there. Models sometimes write one as text, so that's accepted too.
+        /// An integer, or null if it isn't there. Models sometimes write one as a string, so that's accepted too.
         ///
-        /// Throws a `ToolException` if it isn't a whole number.
-        number(name: string) -> int? is
+        /// Throws a `ToolException` if it isn't an integer.
+        integer(name: string) -> int? is
             let value = Json.get(_values, name)
 
             if !value? \/ Json.is_null(value) then

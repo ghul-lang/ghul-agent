@@ -6,15 +6,15 @@ namespace Agent is
     ///
     /// - text: the text, in Markdown
     class READ_REFERENCE(text: string): Tool is
-        MOST_CHARACTERS: int static => 8000
-        MOST_MATCHES: int static => 15
-        MOST_LINE: int static => 200
+        MAX_SECTION_LENGTH: int static => 8000
+        MAX_MATCHES: int static => 15
+        MAX_LINE_LENGTH: int static => 200
 
         // The parts of the text: each heading, and everything up to the next one.
-        _parts: LIST[(heading: string, text: string)]
+        _sections: LIST[(heading: string, text: string)]
 
         init(..) is
-            _parts = LIST[(heading: string, text: string)]()
+            _sections = LIST[(heading: string, text: string)]()
 
             let lines = LIST[string]()
             let heading mut = ""
@@ -45,55 +45,55 @@ namespace Agent is
 
         /// The part about a topic, or a list of headings.
         find(topic: string) -> string is
-            let wanted = topic.to_lower()
-            let has = (whole: string) => whole.to_lower().contains(wanted)
+            let query = topic.to_lower()
+            let contains_query = (whole: string) => whole.to_lower().contains(query)
 
-            if wanted =~ "" then
-                return "The headings are:\n{_headings(_parts)}"
+            if query =~ "" then
+                return "The headings are:\n{_headings(_sections)}"
             fi
 
-            if let exact = _parts |> find(p => p.heading.to_lower() =~ wanted) then
-                return _cut(exact.text)
+            if let exact = _sections |> find(p => p.heading.to_lower() =~ query) then
+                return _truncate(exact.text)
             fi
 
-            let found = _parts |> filter(p => has(p.heading)) |> LIST()
-            let others = _parts |> filter(p => !has(p.heading) /\ has(p.text)) |> LIST()
+            let found = _sections |> filter(p => contains_query(p.heading)) |> LIST()
+            let others = _sections |> filter(p => !contains_query(p.heading) /\ contains_query(p.text)) |> LIST()
 
             if found.count == 0 /\ others.count == 1 then
-                return _cut(others[0].text)
+                return _truncate(others[0].text)
             elif found.count == 0 /\ others.count == 0 then
-                return "The reference doesn't have {topic}. The headings are:\n{_headings(_parts)}"
+                return "The reference doesn't have {topic}. The headings are:\n{_headings(_sections)}"
             elif found.count == 0 then
-                return "These parts have {topic} in them. Ask for one by its heading:\n{_matches(others, wanted)}"
+                return "These parts have {topic} in them. Ask for one by its heading:\n{_matches(others, query)}"
             fi
 
             let rest = found ++ others |> skip(1) |> LIST()
 
             return
                 if rest.count == 0 then
-                    _cut(found[0].text)
+                    _truncate(found[0].text)
                 else
-                    "{_cut(found[0].text)}\n\nThese parts have it too:\n{_matches(rest, wanted)}"
+                    "{_truncate(found[0].text)}\n\nThese parts have it too:\n{_matches(rest, query)}"
                 fi
         si
 
         _add(heading: string, lines: LIST[string]) is
             if lines.count > 0 then
-                _parts.add((heading = heading, text = lines |> join("\n")))
+                _sections.add((heading = heading, text = lines |> join("\n")))
             fi
         si
 
-        // The heading of each part, with the first line in it that has the topic.
-        _matches(parts: LIST[(heading: string, text: string)], wanted: string) -> string =>
+        // The heading of each part, with the first line in it that contains_query the topic.
+        _matches(parts: LIST[(heading: string, text: string)], query: string) -> string =>
             parts
-                |> take(MOST_MATCHES)
-                |> map(p => (p.heading, p.text.split('\n') |> skip(1) |> find(l => l.to_lower().contains(wanted)) ?? ""))
-                |> map(((heading, line)) => "- {heading}: {if line.length > MOST_LINE then line.substring(0, MOST_LINE) else line fi}")
+                |> take(MAX_MATCHES)
+                |> map(p => (p.heading, p.text.split('\n') |> skip(1) |> find(l => l.to_lower().contains(query)) ?? ""))
+                |> map(((heading, line)) => "- {heading}: {if line.length > MAX_LINE_LENGTH then line.substring(0, MAX_LINE_LENGTH) else line fi}")
                 |> join("\n")
 
         _headings(parts: LIST[(heading: string, text: string)]) -> string =>
             parts |> map(p => p.heading) |> filter(h => h !~ "") |> take(60) |> join("\n")
 
-        _cut(part: string) -> string => if part.length > MOST_CHARACTERS then "{part.substring(0, MOST_CHARACTERS)}\n(cut)" else part fi
+        _truncate(part: string) -> string => if part.length > MAX_SECTION_LENGTH then "{part.substring(0, MAX_SECTION_LENGTH)}\n(cut)" else part fi
     si
 si

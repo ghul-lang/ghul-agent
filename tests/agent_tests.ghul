@@ -12,15 +12,15 @@ called(id: string, tool: string, arguments: string) -> Agent.WHOLE_REPLY =>
         [ReplyPart.THINKING("hm"), ReplyPart.CALL(Agent.TOOL_CALL(id, tool, Json.parse(arguments), true))],
         StopReason.CALLS, Agent.USAGE(10L, 0L, 2L), null)
 
-agent_for(place: PLAYGROUND, model: Agent.Model, record: RECORD) -> Agent.AGENT =>
-    Agent.AGENT(model, Agent.FILE_TOOLS.all(Agent.SOURCE_FILES(place.files, record)), "be brief", record)
+agent_for(place: TEST_PROJECT, model: Agent.Model, record: RECORDING_DISPLAY) -> Agent.AGENT =>
+    Agent.AGENT(model, Agent.FileTools.all(Agent.TEXT_FILES(place.files, record)), "be brief", record)
 
 @test()
 a_turn_edits_a_file() is
-    let place = use PLAYGROUND()
-    let record = RECORD()
+    let place = use TEST_PROJECT()
+    let record = RECORDING_DISPLAY()
     let edit = "{{\"path\":\"src/one.ghul\",\"old_text\":\"second\",\"new_text\":\"2nd\"}}"
-    let model = PRETEND_MODEL([called("a", "read_file", "{{\"path\":\"src/one.ghul\"}}"), called("b", "edit_file", edit), said("ok", StopReason.FINISHED)])
+    let model = SIMULATED_MODEL([called("a", "read_file", "{{\"path\":\"src/one.ghul\"}}"), called("b", "edit_file", edit), said("ok", StopReason.FINISHED)])
     let agent = agent_for(place, model, record)
 
     assert reason_of(agent.ask("change it").result) =~ "finished"
@@ -33,23 +33,23 @@ si
 
 @test()
 a_turn_does_not_go_on_forever() is
-    let place = use PLAYGROUND()
-    let model = PRETEND_MODEL([called("t{i}", "list_files", "{{}}") for i in 1::40])
+    let place = use TEST_PROJECT()
+    let model = SIMULATED_MODEL([called("t{i}", "list_files", "{{}}") for i in 1::40])
 
-    assert reason_of(agent_for(place, model, RECORD()).ask("go").result).contains("25 requests")
+    assert reason_of(agent_for(place, model, RECORDING_DISPLAY()).ask("go").result).contains("25 requests")
     assert model.requests.count == 25
 
-    let failing = PRETEND_MODEL([called("t{i}", "nothing", "{{}}") for i in 1::40])
+    let failing = SIMULATED_MODEL([called("t{i}", "nothing", "{{}}") for i in 1::40])
 
-    assert reason_of(agent_for(place, failing, RECORD()).ask("go").result).contains("repeated a call")
+    assert reason_of(agent_for(place, failing, RECORDING_DISPLAY()).ask("go").result).contains("repeated a call")
     assert failing.requests.count == 3
 si
 
 @test()
 a_paused_reply_goes_on() is
-    let place = use PLAYGROUND()
-    let model = PRETEND_MODEL([said("a", StopReason.PAUSED), said("b", StopReason.FINISHED), said("c", StopReason.TOO_LONG)])
-    let agent = agent_for(place, model, RECORD())
+    let place = use TEST_PROJECT()
+    let model = SIMULATED_MODEL([said("a", StopReason.PAUSED), said("b", StopReason.FINISHED), said("c", StopReason.TOO_LONG)])
+    let agent = agent_for(place, model, RECORDING_DISPLAY())
 
     assert reason_of(agent.ask("go").result) =~ "finished"
     assert model.requests.count == 2
@@ -58,10 +58,10 @@ si
 
 @test()
 stopping_drops_the_reply() is
-    let place = use PLAYGROUND()
+    let place = use TEST_PROJECT()
     let create = "{{\"path\":\"src/x\",\"text\":\"\"}}"
-    let model = PRETEND_MODEL([called("t", "create_file", create), said("ok", StopReason.FINISHED)])
-    let agent = agent_for(place, model, RECORD())
+    let model = SIMULATED_MODEL([called("t", "create_file", create), said("ok", StopReason.FINISHED)])
+    let agent = agent_for(place, model, RECORDING_DISPLAY())
 
     model.on_next = () => agent.stop()
     assert reason_of(agent.ask("go").result) =~ "stopped"
@@ -74,10 +74,10 @@ si
 
 @test()
 a_malformed_call_is_asked_for_again() is
-    let place = use PLAYGROUND()
+    let place = use TEST_PROJECT()
     let malformed = "call:list_files{{}}<tool_call|>\n"
-    let model = PRETEND_MODEL([said(malformed, StopReason.FINISHED), called("t", "list_files", "{{}}"), said("ok", StopReason.FINISHED)])
-    let agent = agent_for(place, Agent.GEMMA_MODEL(model), RECORD())
+    let model = SIMULATED_MODEL([said(malformed, StopReason.FINISHED), called("t", "list_files", "{{}}"), said("ok", StopReason.FINISHED)])
+    let agent = agent_for(place, Agent.GEMMA_MODEL(model), RECORDING_DISPLAY())
 
     assert reason_of(agent.ask("go").result) =~ "finished"
 
@@ -87,18 +87,18 @@ si
 
 @test()
 malformed_calls_do_not_go_on_forever() is
-    let place = use PLAYGROUND()
-    let model = PRETEND_MODEL([said("<tool_call|>", StopReason.FINISHED) for i in 1::10])
+    let place = use TEST_PROJECT()
+    let model = SIMULATED_MODEL([said("<tool_call|>", StopReason.FINISHED) for i in 1::10])
 
-    assert reason_of(agent_for(place, Agent.GEMMA_MODEL(model), RECORD()).ask("go").result).contains("tool calls as text")
+    assert reason_of(agent_for(place, Agent.GEMMA_MODEL(model), RECORDING_DISPLAY()).ask("go").result).contains("tool calls as text")
     assert model.requests.count == 4
 si
 
 @test()
 a_reply_about_the_marker_is_not_malformed() is
-    let place = use PLAYGROUND()
-    let model = PRETEND_MODEL([said("<tool_call|> ends a call", StopReason.FINISHED)])
+    let place = use TEST_PROJECT()
+    let model = SIMULATED_MODEL([said("<tool_call|> ends a call", StopReason.FINISHED)])
 
-    assert reason_of(agent_for(place, Agent.GEMMA_MODEL(model), RECORD()).ask("go").result) =~ "finished"
+    assert reason_of(agent_for(place, Agent.GEMMA_MODEL(model), RECORDING_DISPLAY()).ask("go").result) =~ "finished"
     assert model.requests.count == 1
 si
