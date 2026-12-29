@@ -14,7 +14,7 @@ namespace Agent is
         FAILED(reason: string);
     si
 
-    /// A coding agent. It runs the agent loop: it sends the conversation to a model, runs the tool calls in the response, and retries
+    /// A coding agent. It runs the agent loop: it sends the conversation to a model, runs the tool calls in the response, and repeats
     /// until a response doesn't have any.
     ///
     /// - model: where requests go

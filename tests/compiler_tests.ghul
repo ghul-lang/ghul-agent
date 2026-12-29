@@ -11,7 +11,7 @@ class SIMULATED_ANALYZER: Agent.Analyzer is
     requests: LIST[Value]
     session: int public
 
-    // What it responses to anything but an edit or a compile.
+    // What it responds with to anything but an edit or a compile.
     response: string public
 
     _known: MAP[string, string]
