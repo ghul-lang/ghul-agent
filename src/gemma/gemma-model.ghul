@@ -3,7 +3,7 @@ namespace Agent is
     use Concurrency.Future
 
     /// Gemma, behind any API. It sometimes writes a tool call as text, usually when its thinking budget runs out in the middle of the
-    /// call. This gives such a reply the stop reason `MALFORMED_CALL`, so the agent asks again.
+    /// call. This gives such a response the stop reason `MALFORMED_TOOL_CALL`, so the agent asks again.
     ///
     /// Other models work the same with it as without it, so a program can use it for any model.
     ///
@@ -11,36 +11,36 @@ namespace Agent is
     class GEMMA_MODEL(model: Model): Model is
         _model
 
-        send(request: REQUEST) -> Future[Reply] is
-            return GEMMA_REPLY(await _model.send(request))
+        send(request: REQUEST) -> Future[ResponseStream] is
+            return GEMMA_STREAM(await _model.send(request))
         si
     si
 
-    class GEMMA_REPLY(reply: Reply): Reply is
+    class GEMMA_STREAM(stream: ResponseStream): ResponseStream is
         // The token that ends a tool call in Gemma's own format. The service should have parsed it.
         END_OF_CALL: string static => "<tool_call|>"
 
-        _reply
+        _stream
 
-        next() -> Future[ReplyEvent] is
-            let event = await _reply.next()
+        next() -> Future[ResponseEvent] is
+            let event = await _stream.next()
 
             return
-                if let e: ReplyEvent.END = event /\ _is_malformed(e.reply) then
-                    ReplyEvent.END(WHOLE_REPLY(e.reply.parts, StopReason.MALFORMED_CALL, e.reply.usage, e.reply.original))
+                if let e: ResponseEvent.END = event /\ _is_malformed(e.response) then
+                    ResponseEvent.END(RESPONSE(e.response.blocks, StopReason.MALFORMED_TOOL_CALL, e.response.usage, e.response.original))
                 else
                     event
                 fi
         si
 
-        dispose() => _reply.dispose()
+        dispose() => _stream.dispose()
 
-        _is_malformed(reply: WHOLE_REPLY) -> bool static is
-            if reply.reason != StopReason.FINISHED \/ reply.calls.count > 0 \/ reply.parts.count == 0 then
+        _is_malformed(response: RESPONSE) -> bool static is
+            if response.stop_reason != StopReason.FINISHED \/ response.calls.count > 0 \/ response.blocks.count == 0 then
                 return false
             fi
 
-            return if let t: ReplyPart.TEXT = reply.parts[reply.parts.count - 1] then t.text.trim_end().ends_with(END_OF_CALL) else false fi
+            return if let t: ResponseBlock.TEXT = response.blocks[response.blocks.count - 1] then t.text.trim_end().ends_with(END_OF_CALL) else false fi
         si
     si
 si

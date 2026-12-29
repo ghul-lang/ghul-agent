@@ -4,18 +4,18 @@ namespace Agent is
 
     /// Carries requests to a model's service, without knowing what is in them.
     trait Transport open is
-        /// Sends the body of a request, and returns when the reply starts.
+        /// Sends the body of a request, and returns when the response starts.
         ///
         /// - body: the request, as JSON
-        send(body: string) -> Future[Result[TransportReply, IO.Error]]
+        send(body: string) -> Future[Result[TransportResponse, IO.Error]]
     si
 
-    /// The body of a streaming reply. Disposing it cancels it.
-    trait TransportReply: Ghul.Disposable open is
+    /// The body of a streaming response. Disposing it cancels it.
+    trait TransportResponse: Ghul.Disposable open is
         /// The HTTP status, which is 200 if the service accepted the request.
         status: int
 
-        /// The next bytes, split anywhere, or null at the end. A call that waits when the reply is disposed returns an error.
+        /// The next bytes, split anywhere, or null at the end. A call that waits when the response is disposed returns an error.
         read() -> Future[Result[ubyte[]?, IO.Error]]
     si
 si

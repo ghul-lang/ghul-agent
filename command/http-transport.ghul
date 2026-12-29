@@ -7,17 +7,17 @@ use Ghul.Result
 /// - address: the service's address, without `/v1/messages`
 /// - key: the key to send, or null if the service doesn't need one
 class HTTP_TRANSPORT(address: string, key: string?): Agent.Transport is
-    // How long the service can take over the instructions before it starts to reply. A local model needs minutes for long ones.
-    SILENCE_MS: int static => 900_000
+    // How long to wait for the response to start. A local model needs minutes for a long prompt.
+    RESPONSE_TIMEOUT_MS: int static => 900_000
 
     _address
     _key
 
-    send(request: string) -> Future[Result[Agent.TransportReply, IO.Error]] is
+    send(request: string) -> Future[Result[Agent.TransportResponse, IO.Error]] is
         let message = Net.Http.Request("{_address.trim_end('/')}/v1/messages")
 
         message.method = "POST"
-        message.timeout_ms = SILENCE_MS
+        message.timeout_ms = RESPONSE_TIMEOUT_MS
         message.connect_timeout_ms = 10_000
         // The key and your files go to this address only.
         message.follow_redirects = false
@@ -28,11 +28,11 @@ class HTTP_TRANSPORT(address: string, key: string?): Agent.Transport is
             message.headers.set("x-api-key", _key)
         fi
 
-        return await Net.Http.open(message) &|> HTTP_REPLY()
+        return await Net.Http.open(message) &|> HTTP_RESPONSE()
     si
 si
 
-class HTTP_REPLY(response: Net.Http.IncomingResponse): Agent.TransportReply is
+class HTTP_RESPONSE(response: Net.Http.IncomingResponse): Agent.TransportResponse is
     _response
 
     status: int => _response.status

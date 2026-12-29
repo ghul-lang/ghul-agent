@@ -6,34 +6,34 @@ namespace Agent is
     /// - number: the line's number, in the old text if it was removed, and in the new text if it was added
     /// - text: what is in it
     /// - is_added: whether it was added. If not, it was removed
-    class CHANGED_LINE(number: int public, text: string public, is_added: bool public);
+    class DIFF_LINE(number: int public, text: string public, is_added: bool public);
 
     /// What happened to a file.
     ///
     /// - path: the file, as the model gave it
     /// - before: what was in it, or null if the file is new
     /// - after: what is in it now, or null if it was deleted
-    class CHANGE(path: string public, before: string? public, after: string? public) is
-        /// The diff: the lines removed, and then the lines added. The common prefix and suffix are left out.
-        lines: CHANGED_LINE[] is
+    class FILE_CHANGE(path: string public, before: string? public, after: string? public) is
+        /// The lines removed, and then the lines added. The common prefix and suffix are left out.
+        diff: DIFF_LINE[] is
             let old = _lines(before)
             let now = _lines(after)
-            let least = min(old.count, now.count)
+            let common = min(old.count, now.count)
             let start mut = 0
 
-            while start < least /\ old[start] =~ now[start] do
+            while start < common /\ old[start] =~ now[start] do
                 start = start + 1
             od
 
             let end mut = 0
 
-            while end < least - start /\ old[old.count - 1 - end] =~ now[now.count - 1 - end] do
+            while end < common - start /\ old[old.count - 1 - end] =~ now[now.count - 1 - end] do
                 end = end + 1
             od
 
             return
-                (start..old.count - end |> map(i => CHANGED_LINE(i + 1, old[i], false)) |> LIST()) ++
-                (start..now.count - end |> map(i => CHANGED_LINE(i + 1, now[i], true)) |> LIST())
+                (start..old.count - end |> map(i => DIFF_LINE(i + 1, old[i], false)) |> LIST()) ++
+                (start..now.count - end |> map(i => DIFF_LINE(i + 1, now[i], true)) |> LIST())
                 |> LIST()
         si
 

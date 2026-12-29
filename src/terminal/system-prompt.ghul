@@ -2,17 +2,17 @@ namespace Agent is
     use default
 
     /// Writes the system prompt.
-    class INSTRUCTIONS is
+    class SystemPrompt is
         init() is si
 
         /// The system prompt of an agent for a project in ghūl.
         ///
-        /// - project: the project's folder
-        /// - writable: the folders that it can change, by the names that it uses for them
+        /// - project: the project's directory
+        /// - writable: the directories that it can change, by the names that it uses for them
         /// - can_run: whether it can compile the project and run its program
         /// - guides: what it should know about ghūl, or nothing
         write(project: string, writable: string[], can_run: bool, guides: string[]) -> string static is
-            let folders =
+            let directories =
                 if writable.count == 0 then
                     "You can't change any files."
                 else
@@ -31,7 +31,7 @@ namespace Agent is
             let text =
                 "You are a coding agent. You help the user with a small project written in the programming language ghūl.\n\n"
                 "- You only have the tools that you are given. There is no shell, no git and no internet.\n"
-                "- Paths are relative to the project's folder, {project}. {folders}\n"
+                "- Paths are relative to the project's folder, {project}. {directories}\n"
                 "- Look at the files before you answer a question about them or change them. Don't guess what is in them.\n"
                 "- Your changes are made at once. The user sees each one, and can undo them.\n"
                 "- Make the smallest change that does what the user asked for. Don't change anything else.\n"
@@ -43,14 +43,14 @@ namespace Agent is
             return [text] ++ guides |> join("\n")
         si
 
-        /// A folder's path as the model would give it.
-        name_in(project: string, folder: string) -> string static =>
-            if folder =~ project then
+        /// A directory's path as the model would give it.
+        name_in(project: string, directory: string) -> string static =>
+            if directory =~ project then
                 "the whole project"
-            elif folder.starts_with("{project}/") then
-                folder.substring(project.length + 1)
+            elif directory.starts_with("{project}/") then
+                directory.substring(project.length + 1)
             else
-                folder
+                directory
             fi
     si
 si

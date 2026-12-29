@@ -1,35 +1,35 @@
 namespace Agent is
     /// Shows the user what the agent does.
     trait Display open is
-        /// A piece of the model's reply.
-        write(text: string)
+        /// A piece of the model's response.
+        write_text(text: string)
 
         /// A piece of the model's thinking.
-        think(text: string)
+        write_thinking(text: string)
 
         /// The model called a tool.
         ///
         /// - tool: the tool's name
         /// - summary: the arguments, in one line
-        call(tool: string, summary: string)
+        start_tool_call(tool: string, summary: string)
 
         /// The tool has finished.
         ///
         /// - result: what the model gets
-        finish(result: TOOL_RESULT)
+        finish_tool_call(result: TOOL_RESULT)
 
         /// A tool changed a file.
-        show(change: CHANGE)
+        show_change(change: FILE_CHANGE)
     si
 
     /// A display that doesn't show anything.
-    class SILENT: Display is
+    class NULL_DISPLAY: Display is
         init() is si
 
-        write(text: string) is si
-        think(text: string) is si
-        call(tool: string, summary: string) is si
-        finish(result: TOOL_RESULT) is si
-        show(change: CHANGE) is si
+        write_text(text: string) is si
+        write_thinking(text: string) is si
+        start_tool_call(tool: string, summary: string) is si
+        finish_tool_call(result: TOOL_RESULT) is si
+        show_change(change: FILE_CHANGE) is si
     si
 si

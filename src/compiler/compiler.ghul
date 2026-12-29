@@ -5,28 +5,28 @@ namespace Agent is
     use Ghul.Repl.ANALYSIS_PROBLEM
     use Json.Value
 
-    /// A place in the project's source.
+    /// A location in the project's source.
     ///
-    /// - name: the file's path, as the model uses it. It's empty for a file of a library
+    /// - path: the file's path, as the model uses it. It's empty for a file of a library
     /// - line: the line, from 1
     /// - text: what is in the line
-    class LINE(name: string public, line: int public, text: string public);
+    class SOURCE_LOCATION(path: string public, line: int public, text: string public);
 
     /// A compiler diagnostic.
     ///
-    /// - place: the line where it starts
+    /// - location: the line where it starts
     /// - is_error: whether it's an error. If not, it's a warning
     /// - message: what the compiler says
-    class PROBLEM(place: LINE public, is_error: bool public, message: string public);
+    class DIAGNOSTIC(location: SOURCE_LOCATION public, is_error: bool public, message: string public);
 
     /// A symbol's declaration.
     ///
-    /// - declaration: its name, with its parameters if it has any
+    /// - signature: its name, with its parameters if it has any
     /// - owner: the type or the namespace that it's in, which can be empty
-    /// - place: where it is
-    class DECLARATION(declaration: string public, owner: string public, place: LINE public) is
+    /// - location: where it is
+    class DECLARATION(signature: string public, owner: string public, location: SOURCE_LOCATION public) is
         /// The name without the parameters.
-        name: string => declaration.split(['(', '[', ':', ' '])[0]
+        name: string => signature.split(['(', '[', ':', ' '])[0]
 
         /// The name of what it's in, without the namespace and the type parameters.
         owner_name: string => (let path = owner.split('[')[0]; path.substring(path.last_index_of('.') + 1))
@@ -40,38 +40,38 @@ namespace Agent is
 
         // What the analyzer has: the text for each path.
         _sent: MAP[string, string]
-        _sources: SOURCE[]
-        _problems: LIST[ANALYSIS_PROBLEM]
+        _sources: SOURCE_FILE[]
+        _diagnostics: LIST[ANALYSIS_PROBLEM]
 
         init(..) is
             _sent = MAP[string, string]()
             _sources = []
-            _problems = LIST[ANALYSIS_PROBLEM]()
+            _diagnostics = LIST[ANALYSIS_PROBLEM]()
         si
 
         /// The errors and warnings in the project, errors first.
-        check() -> Future[PROBLEM[]] is
+        check() -> Future[DIAGNOSTIC[]] is
             await _update()
 
             return
-                _problems
-                    |> filter(p => p.severity <= 2 /\ (_sources |> any(s => s.path =~ p.path)))
-                    |> sort((a, b) => _order(a, b))
-                    |> map(p => PROBLEM(_line(p.path, p.start_line), p.severity == 1, p.message))
+                _diagnostics
+                    |> filter(p => p.severity <= 2 /\ (_sources |> any(s => s.absolute_path =~ p.path)))
+                    |> sort((a, b) => _compare(a, b))
+                    |> map(p => DIAGNOSTIC(_line(p.path, p.start_line), p.severity == 1, p.message))
                     |> list()
         si
 
         /// The lines that compare a string literal with `==` or `!=`. That compares references, so it's nearly always a mistake, but the
         /// compiler accepts it.
-        reference_comparisons() -> Future[LINE[]] is
-            let result = LIST[LINE]()
+        reference_comparisons() -> Future[SOURCE_LOCATION[]] is
+            let result = LIST[SOURCE_LOCATION]()
 
             for s in await _analyzer.sources() do
                 let lines = s.text.split('\n')
 
                 for i in 0..lines.count do
                     if ["== \"", "!= \"", "\" ==", "\" !="] |> any(t => lines[i].contains(t)) then
-                        result.add(LINE(s.name, i + 1, lines[i].trim()))
+                        result.add(SOURCE_LOCATION(s.relative_path, i + 1, lines[i].trim()))
                     fi
                 od
             od
@@ -84,7 +84,7 @@ namespace Agent is
         ///
         /// - name: the text. With a type's name and a dot before it, as in `LIST.add`, only what is in that type is found, and with
         ///   nothing after the dot, everything in it
-        find(name: string) -> Future[DECLARATION[]] is
+        find_symbols(name: string) -> Future[DECLARATION[]] is
             await _update()
 
             let request = ANALYSIS_MESSAGES.request("symbols")
@@ -94,23 +94,23 @@ namespace Agent is
             let dot = name.last_index_of('.')
             let owner = if dot < 0 then "" else name.substring(0, dot) fi
             let owner_name = owner.substring(owner.last_index_of('.') + 1).to_lower()
-            let member = name.substring(dot + 1)
-            let wanted = member.to_lower()
-            let reply = await _ask(request)
+            let member_name = name.substring(dot + 1)
+            let query = member_name.to_lower()
+            let response = await _ask(request)
             let result = LIST[DECLARATION]()
 
-            for file in ANALYSIS_MESSAGES.items(reply, "files") do
+            for file in ANALYSIS_MESSAGES.items(response, "files") do
                 let path = ANALYSIS_MESSAGES.text(file, "path") ?? ""
 
                 for item in ANALYSIS_MESSAGES.items(file, "symbols") do
                     let text = ANALYSIS_MESSAGES.text(item, "search_description") ?? ""
 
-                    if text.to_lower().contains(wanted) then
+                    if text.to_lower().contains(query) then
                         let owner = ANALYSIS_MESSAGES.text(item, "qualifier") ?? ""
                         let found = DECLARATION(text, owner, _line(path, ANALYSIS_MESSAGES.number(item, "name_line")))
 
                         // The owner can be a namespace too, as in `Text.StringBuilder`.
-                        if found.name.to_lower().contains(wanted) /\
+                        if found.name.to_lower().contains(query) /\
                             (owner_name =~ "" \/ found.owner_name.to_lower() =~ owner_name)
                         then
                             result.add(found)
@@ -120,7 +120,7 @@ namespace Agent is
             od
 
             let rank = (d: DECLARATION) =>
-                (if d.name =~ member then 0 elif d.name.to_lower() =~ wanted then 1 else 2 fi) * 2 + (if d.place.name =~ "" then 1 else 0 fi)
+                (if d.name =~ member_name then 0 elif d.name.to_lower() =~ query then 1 else 2 fi) * 2 + (if d.location.path =~ "" then 1 else 0 fi)
 
             return result |> sort((a, b) => rank(a) - rank(b)) |> list()
         si
@@ -128,14 +128,14 @@ namespace Agent is
         /// The declaration of a symbol, and its doc comment if it has one.
         ///
         /// Throws a `ToolException` if the name isn't there.
-        describe(place: string, line: int, name: string) -> Future[string] is
+        describe(path: string, line: int, name: string) -> Future[string] is
             await _update()
 
-            let source = _source(place)
-            let reply =
-                await _analyzer.ask(ANALYSIS_MESSAGES.hover(source.path, line, _column(source, line, name)))
+            let source = _source(path)
+            let response =
+                await _analyzer.send(ANALYSIS_MESSAGES.hover(source.absolute_path, line, _column(source, line, name)))
 
-            if let found = ANALYSIS_MESSAGES.described(reply) then
+            if let found = ANALYSIS_MESSAGES.described(response) then
                 return if let text = found.documentation then "{found.signature}\n\n{text}" else found.signature fi
             fi
 
@@ -145,17 +145,17 @@ namespace Agent is
         /// The references to a symbol in the project.
         ///
         /// Throws a `ToolException` if the name isn't there.
-        references(place: string, line: int, name: string) -> Future[LINE[]] is
+        references(path: string, line: int, name: string) -> Future[SOURCE_LOCATION[]] is
             await _update()
 
-            let source = _source(place)
-            let reply =
-                await _ask(ANALYSIS_MESSAGES.position("references", source.path, line, _column(source, line, name)))
+            let source = _source(path)
+            let response =
+                await _ask(ANALYSIS_MESSAGES.position("references", source.absolute_path, line, _column(source, line, name)))
 
             return
-                ANALYSIS_MESSAGES.items(reply, "locations")
+                ANALYSIS_MESSAGES.items(response, "locations")
                     |> map(l => _line(ANALYSIS_MESSAGES.text(l, "file") ?? "", ANALYSIS_MESSAGES.number(l, "start_line")))
-                    |> filter(l => l.name !~ "")
+                    |> filter(l => l.path !~ "")
                     |> list()
         si
 
@@ -167,20 +167,20 @@ namespace Agent is
                 _has_session = true
                 _session = _analyzer.session
                 _sent.clear()
-                _problems.clear()
+                _diagnostics.clear()
             fi
 
             let changes = LIST[(path: string, source: string)]()
 
             for s in _sources do
-                if !_sent.contains_key(s.path) \/ _sent[s.path] !~ s.text then
-                    changes.add((path = s.path, source = s.text))
+                if !_sent.contains_key(s.absolute_path) \/ _sent[s.absolute_path] !~ s.text then
+                    changes.add((path = s.absolute_path, source = s.text))
                 fi
             od
 
             // A file that is gone doesn't have anything in it any more.
             for path in _sent.keys do
-                if _sent[path] !~ "" /\ !(_sources |> any(s => s.path =~ path)) then
+                if _sent[path] !~ "" /\ !(_sources |> any(s => s.absolute_path =~ path)) then
                     changes.add((path = path, source = ""))
                 fi
             od
@@ -189,60 +189,60 @@ namespace Agent is
                 return
             fi
 
-            let is_complete mut = _take(await _analyzer.ask(ANALYSIS_MESSAGES.edit(changes)))
+            let is_complete mut = _apply_diagnostics(await _analyzer.send(ANALYSIS_MESSAGES.edit(changes)))
 
             for c in changes do
                 _sent[c.path] = c.source
             od
 
             while !is_complete do
-                is_complete = _take(await _analyzer.ask(ANALYSIS_MESSAGES.compile()))
+                is_complete = _apply_diagnostics(await _analyzer.send(ANALYSIS_MESSAGES.compile()))
             od
         si
 
-        // Takes the diagnostics in a reply, and returns whether the compile is complete.
-        _take(reply: string) -> bool is
-            if !((ANALYSIS_MESSAGES.kind_of(reply) ?? "") =~ "diagnostics") then
+        // Takes the diagnostics in a response, and returns whether the compile is complete.
+        _apply_diagnostics(response: string) -> bool is
+            if !((ANALYSIS_MESSAGES.kind_of(response) ?? "") =~ "diagnostics") then
                 // The next request sends everything again.
                 _has_session = false
 
                 throw ToolException("the compiler couldn't check the project")
             fi
 
-            let check = ANALYSIS_MESSAGES.check(reply)
+            let check = ANALYSIS_MESSAGES.check(response)
 
-            _problems.remove_all(p => check.paths |> any(c => c =~ p.path))
-            _problems.add_range(check.problems)
+            _diagnostics.remove_all(p => check.paths |> any(c => c =~ p.path))
+            _diagnostics.add_range(check.problems)
 
             return check.is_complete
         si
 
         _ask(request: Value) -> Future[Value] is
-            let reply = ANALYSIS_MESSAGES.parse(await _analyzer.ask(Json.write(request)))
+            let response = ANALYSIS_MESSAGES.parse(await _analyzer.send(Json.write(request)))
 
-            if !reply? then
+            if !response? then
                 throw ToolException("the compiler's reply isn't in the expected format")
             fi
 
-            return reply
+            return response
         si
 
-        _source(name: string) -> SOURCE is
+        _source(name: string) -> SOURCE_FILE is
             let plain = if name.starts_with("./") then name.substring(2) else name fi
 
-            if let found = _sources |> find(s => s.name =~ plain \/ s.path =~ name) then
+            if let found = _sources |> find(s => s.relative_path =~ plain \/ s.absolute_path =~ name) then
                 return found
             fi
 
-            throw ToolException("{name} isn't a source file of the project. The files are {_sources |> map(s => s.name) |> join(", ")}")
+            throw ToolException("{name} isn't a source file of the project. The files are {_sources |> map(s => s.relative_path) |> join(", ")}")
         si
 
         // The column of a name in a line, from 1.
-        _column(source: SOURCE, line: int, name: string) -> int is
+        _column(source: SOURCE_FILE, line: int, name: string) -> int is
             let lines = source.text.split('\n')
 
             if line < 1 \/ line > lines.count then
-                throw ToolException("{source.name} doesn't have a line {line}")
+                throw ToolException("{source.relative_path} doesn't have a line {line}")
             fi
 
             let text = lines[line - 1]
@@ -251,23 +251,23 @@ namespace Agent is
                 |> find(i => text.substring(i, name.length) =~ name /\ !is_part(i - 1) /\ !is_part(i + name.length))
 
             if name =~ "" \/ !at? then
-                throw ToolException("line {line} of {source.name} doesn't have the name {name}. It is: {text.trim()}")
+                throw ToolException("line {line} of {source.relative_path} doesn't have the name {name}. It is: {text.trim()}")
             fi
 
             return at + 1
         si
 
-        _line(path: string, line: int) -> LINE is
-            if let source = _sources |> find(s => s.path =~ path) then
+        _line(path: string, line: int) -> SOURCE_LOCATION is
+            if let source = _sources |> find(s => s.absolute_path =~ path) then
                 let lines = source.text.split('\n')
 
-                return LINE(source.name, line, if line >= 1 /\ line <= lines.count then lines[line - 1].trim() else "" fi)
+                return SOURCE_LOCATION(source.relative_path, line, if line >= 1 /\ line <= lines.count then lines[line - 1].trim() else "" fi)
             fi
 
-            return LINE("", line, "")
+            return SOURCE_LOCATION("", line, "")
         si
 
-        _order(a: ANALYSIS_PROBLEM, b: ANALYSIS_PROBLEM) -> int =>
+        _compare(a: ANALYSIS_PROBLEM, b: ANALYSIS_PROBLEM) -> int =>
             if a.severity != b.severity then
                 a.severity - b.severity
             elif a.path !~ b.path then

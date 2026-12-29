@@ -3,7 +3,7 @@ use Agent.ToolException
 use Testing
 
 // Why a tool refused. An exception in a future comes in an AggregateException.
-refused(work: () -> void) -> string is
+tool_error(work: () -> void) -> string is
     let e = caught[Ghul.Exception](work)
 
     assert e? else "it was allowed"
@@ -17,165 +17,165 @@ si
 
 @test()
 reads_what_is_in_the_project() is
-    let place = use PLAYGROUND()
-    let files = place.files
+    let test_project = use TEST_PROJECT()
+    let files = test_project.files
 
     assert files.read("src/one.ghul") |> list() =~ text_bytes("first\nsecond\nthird\n") |> list()
     assert files.read("./src//one.ghul").count == 19
-    assert files.read("{place.project}/readme.md").count == 6
-    assert files.read("{place.root}/notes/note.txt").count == 7
+    assert files.read("{test_project.project}/readme.md").count == 6
+    assert files.read("{test_project.root}/notes/note.txt").count == 7
     assert files.list(".") |> map(e => e.name) |> join() =~ "src, readme.md"
     assert files.list("src") |> map(e => e.name) |> join() =~ "one.ghul"
 si
 
 @test()
 does_not_read_outside() is
-    let place = use PLAYGROUND()
-    let files = place.files
+    let test_project = use TEST_PROJECT()
+    let files = test_project.files
 
-    for path in ["../other/secret.txt", "src/../../other/secret.txt", "{place.root}/other/secret.txt", "/etc/passwd", "/",
-        "{place.root}/project-2/near.txt", "{place.project}/../other/secret.txt", "/proc/self/environ", "", " ", "..", "a\u0000b"] do
-        refused(() => files.read(path))
-        refused(() => files.list(path))
+    for path in ["../other/secret.txt", "src/../../other/secret.txt", "{test_project.root}/other/secret.txt", "/etc/passwd", "/",
+        "{test_project.root}/project-2/near.txt", "{test_project.project}/../other/secret.txt", "/proc/self/environ", "", " ", "..", "a\u0000b"] do
+        tool_error(() => files.read(path))
+        tool_error(() => files.list(path))
     od
 si
 
 @test()
 does_not_use_hidden_files() is
-    let place = use PLAYGROUND()
-    let files = place.files
+    let test_project = use TEST_PROJECT()
+    let files = test_project.files
 
-    place.put("project/src/.git/config", "x")
+    test_project.put("project/src/.git/config", "x")
 
     for path in [".env", "src/.hidden", "src/.git/config", "./.env"] do
-        assert refused(() => files.read(path)).contains("hidden")
+        assert tool_error(() => files.read(path)).contains("hidden")
     od
 
-    assert refused(() => files.write("src/.hidden", [])).contains("hidden")
-    assert refused(() => files.create("src/.git/hooks/post-commit", [])).contains("hidden")
-    assert place.get("project/src/.hidden") =~ "secret\n"
+    assert tool_error(() => files.write("src/.hidden", [])).contains("hidden")
+    assert tool_error(() => files.create("src/.git/hooks/post-commit", [])).contains("hidden")
+    assert test_project.get("project/src/.hidden") =~ "secret\n"
 si
 
 @test()
-writes_only_in_the_folders_to_write_in() is
-    let place = use PLAYGROUND()
-    let files = place.files
+writes_only_in_the_directories_to_write_in() is
+    let test_project = use TEST_PROJECT()
+    let files = test_project.files
     let bytes = text_bytes("changed")
 
     files.write("src/one.ghul", bytes)
-    assert place.get("project/src/one.ghul") =~ "changed"
+    assert test_project.get("project/src/one.ghul") =~ "changed"
 
     files.create("src/new/deep/two.ghul", bytes)
-    assert place.get("project/src/new/deep/two.ghul") =~ "changed"
+    assert test_project.get("project/src/new/deep/two.ghul") =~ "changed"
 
-    for path in ["readme.md", "../other/secret.txt", "src/../readme.md", "{place.root}/notes/note.txt", "{place.root}/other/secret.txt",
-        "src", "src/", ".", "/tmp/agent-was-here", "{place.root}/project-2/near.txt"] do
-        refused(() => files.write(path, bytes))
-        refused(() => files.create(path, bytes))
-        refused(() => files.delete(path))
+    for path in ["readme.md", "../other/secret.txt", "src/../readme.md", "{test_project.root}/notes/note.txt", "{test_project.root}/other/secret.txt",
+        "src", "src/", ".", "/tmp/agent-was-here", "{test_project.root}/project-2/near.txt"] do
+        tool_error(() => files.write(path, bytes))
+        tool_error(() => files.create(path, bytes))
+        tool_error(() => files.delete(path))
     od
 
-    for path in ["{place.project}/srcs/x", "srcs/x", "new.txt", "../new.txt"] do
-        refused(() => files.create(path, bytes))
+    for path in ["{test_project.project}/srcs/x", "srcs/x", "new.txt", "../new.txt"] do
+        tool_error(() => files.create(path, bytes))
     od
 
-    assert place.get("project/readme.md") =~ "about\n"
-    assert place.get("other/secret.txt") =~ "secret\n"
-    assert place.get("notes/note.txt") =~ "a note\n"
-    assert !IO.Directory.exists("{place.project}/srcs")
+    assert test_project.get("project/readme.md") =~ "about\n"
+    assert test_project.get("other/secret.txt") =~ "secret\n"
+    assert test_project.get("notes/note.txt") =~ "a note\n"
+    assert !IO.Directory.exists("{test_project.project}/srcs")
 si
 
 @test()
 links_do_not_lead_outside() is
-    let place = use PLAYGROUND()
+    let test_project = use TEST_PROJECT()
 
-    place.link("{place.root}/other", "project/src/folder")
-    place.link("../../other/secret.txt", "project/src/file")
-    place.link("{place.root}/other/new.txt", "project/src/missing")
-    place.link("../.env", "project/src/environment")
-    place.link("../readme.md", "project/src/about")
-    place.link("loop", "project/src/loop")
-    place.link("one.ghul", "project/src/same")
+    test_project.link("{test_project.root}/other", "project/src/directory")
+    test_project.link("../../other/secret.txt", "project/src/file")
+    test_project.link("{test_project.root}/other/new.txt", "project/src/missing")
+    test_project.link("../.env", "project/src/environment")
+    test_project.link("../readme.md", "project/src/about")
+    test_project.link("loop", "project/src/loop")
+    test_project.link("one.ghul", "project/src/same")
 
-    let files = place.files
+    let files = test_project.files
     let bytes = text_bytes("changed")
 
-    for path in ["src/folder/secret.txt", "src/file", "src/missing", "src/environment", "src/loop", "src/loop/x"] do
-        refused(() => files.read(path))
-        refused(() => files.write(path, bytes))
-        refused(() => files.create(path, bytes))
-        refused(() => files.delete(path))
+    for path in ["src/directory/secret.txt", "src/file", "src/missing", "src/environment", "src/loop", "src/loop/x"] do
+        tool_error(() => files.read(path))
+        tool_error(() => files.write(path, bytes))
+        tool_error(() => files.create(path, bytes))
+        tool_error(() => files.delete(path))
     od
 
-    refused(() => files.create("src/folder/new.txt", bytes))
-    refused(() => files.create("src/folder/deep/new.txt", bytes))
-    refused(() => files.list("src/folder"))
+    tool_error(() => files.create("src/directory/new.txt", bytes))
+    tool_error(() => files.create("src/directory/deep/new.txt", bytes))
+    tool_error(() => files.list("src/directory"))
 
     // A link to something that can be read is only good for reading.
     assert files.read("src/about").count == 6
-    refused(() => files.write("src/about", bytes))
+    tool_error(() => files.write("src/about", bytes))
 
-    // This one stays in the folder, so the file that it leads to changes, and the link stays.
+    // This one stays in the directory, so the file that it leads to changes, and the link stays.
     files.write("src/same", bytes)
-    assert place.get("project/src/one.ghul") =~ "changed"
-    assert place.get("other/secret.txt") =~ "secret\n"
-    assert place.get("project/readme.md") =~ "about\n"
-    assert !IO.File.exists("{place.root}/other/new.txt")
-    assert !(files.list("src") |> any(e => e.is_folder))
+    assert test_project.get("project/src/one.ghul") =~ "changed"
+    assert test_project.get("other/secret.txt") =~ "secret\n"
+    assert test_project.get("project/readme.md") =~ "about\n"
+    assert !IO.File.exists("{test_project.root}/other/new.txt")
+    assert !(files.list("src") |> any(e => e.is_directory))
 si
 
-// `FOLDERS` has said yes to a path, and then another program puts a link in it.
+// `ALLOWED_DIRECTORIES` has said yes to a path, and then another program puts a link in it.
 @test()
 links_that_appear_later_do_not_lead_outside() is
-    let place = use PLAYGROUND()
-    let files = place.files
+    let test_project = use TEST_PROJECT()
+    let files = test_project.files
 
-    place.put("project/src/deep/two.ghul", "two\n")
+    test_project.put("project/src/deep/two.ghul", "two\n")
 
-    let real = Agent.FOLDERS(place.project, [], ["{place.project}/src"]).to_write("{place.project}/src/deep/two.ghul")
+    let real = Agent.ALLOWED_DIRECTORIES(test_project.project, [], ["{test_project.project}/src"]).resolve_for_writing("{test_project.project}/src/deep/two.ghul")
 
-    IO.Directory.delete("{place.project}/src/deep", true)
-    place.link("{place.root}/other", "project/src/deep")
+    IO.Directory.delete("{test_project.project}/src/deep", true)
+    test_project.link("{test_project.root}/other", "project/src/deep")
 
-    assert refused(() => files.open_for_testing(real)).contains("link")
+    assert tool_error(() => files.open_for_testing(real)).contains("link")
 si
 
 @test()
 a_second_name_outside_keeps_its_text() is
-    let place = use PLAYGROUND()
+    let test_project = use TEST_PROJECT()
 
-    assert _hard_link("{place.root}/other/secret.txt", "{place.project}/src/twin") == 0
-    place.files.write("src/twin", text_bytes("changed"))
-    assert place.get("project/src/twin") =~ "changed"
-    assert place.get("other/secret.txt") =~ "secret\n"
+    assert _hard_link("{test_project.root}/other/secret.txt", "{test_project.project}/src/twin") == 0
+    test_project.files.write("src/twin", text_bytes("changed"))
+    assert test_project.get("project/src/twin") =~ "changed"
+    assert test_project.get("other/secret.txt") =~ "secret\n"
 si
 
 @test()
 only_files_are_read() is
-    let place = use PLAYGROUND()
+    let test_project = use TEST_PROJECT()
 
-    assert _make_pipe("{place.project}/src/pipe", 0x1B6`u) == 0
-    assert refused(() => place.files.read("src/pipe")).contains("isn't a file")
-    assert refused(() => place.files.read("src")).contains("isn't a file")
-    assert refused(() => place.files.write("src/pipe", [])).contains("isn't a file")
+    assert _make_pipe("{test_project.project}/src/pipe", 0x1B6`u) == 0
+    assert tool_error(() => test_project.files.read("src/pipe")).contains("isn't a file")
+    assert tool_error(() => test_project.files.read("src")).contains("isn't a file")
+    assert tool_error(() => test_project.files.write("src/pipe", [])).contains("isn't a file")
 si
 
 @test()
 creating_does_not_replace() is
-    let place = use PLAYGROUND()
+    let test_project = use TEST_PROJECT()
 
-    assert refused(() => place.files.create("src/one.ghul", [])).contains("exists already")
-    assert place.get("project/src/one.ghul") =~ "first\nsecond\nthird\n"
-    refused(() => place.files.create("src/one.ghul/two.ghul", []))
-    assert IO.Directory.get_files("{place.project}/src").count == 2 else "a copy was left behind"
+    assert tool_error(() => test_project.files.create("src/one.ghul", [])).contains("exists already")
+    assert test_project.get("project/src/one.ghul") =~ "first\nsecond\nthird\n"
+    tool_error(() => test_project.files.create("src/one.ghul/two.ghul", []))
+    assert IO.Directory.get_files("{test_project.project}/src").count == 2 else "a copy was left behind"
 si
 
 @test()
-some_folders_are_too_much_to_write_in() is
-    let place = use PLAYGROUND()
+some_directories_are_too_much_to_write_in() is
+    let test_project = use TEST_PROJECT()
 
-    assert caught[Agent.AgentException](() => LINUX_FILES(place.project, [], ["/"]))?
-    assert caught[Agent.AgentException](() => LINUX_FILES(place.project, [], [Ghul.environment()["HOME"]!]))?
-    assert caught[Agent.AgentException](() => LINUX_FILES(place.project, [], ["{place.root}/missing"]))?
-    assert refused(() => LINUX_FILES(place.project, [], []).write("src/one.ghul", [])) =~ "you can't write in any folder"
+    assert caught[Agent.AgentException](() => LINUX_FILES(test_project.project, [], ["/"]))?
+    assert caught[Agent.AgentException](() => LINUX_FILES(test_project.project, [], [Ghul.environment()["HOME"]!]))?
+    assert caught[Agent.AgentException](() => LINUX_FILES(test_project.project, [], ["{test_project.root}/missing"]))?
+    assert tool_error(() => LINUX_FILES(test_project.project, [], []).write("src/one.ghul", [])) =~ "you can't write in any folder"
 si

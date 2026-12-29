@@ -1,20 +1,20 @@
 namespace Agent is
     use default
 
-    /// A file or a folder that a tool can use.
+    /// A file or a directory that a tool can use.
     ///
-    /// - root: the folder from the list that it's in
-    /// - names: the way there from the root, which is empty for the root itself
-    class PLACE(root: string public, names: string[] public);
+    /// - root: the directory from the list that it's in
+    /// - components: the path from the root, which is empty for the root itself
+    class RESOLVED_PATH(root: string public, components: string[] public);
 
-    /// The folders that the agent can use. This only looks at paths, so the implementation of `Files` has to deal with symbolic links.
+    /// The directories that the agent can use. This only looks at paths, so the implementation of `Files` has to deal with symbolic links.
     ///
-    /// - project: the project's folder, which can be read
-    /// - readable: other folders that can be read
-    /// - writable: the folders that can be written, which can also be read
+    /// - project: the project's directory, which can be read
+    /// - readable: other directories that can be read
+    /// - writable: the directories that can be written, which can also be read
     ///
     /// All of them are absolute paths without symbolic links.
-    class FOLDERS(project: string public, readable: string[] public, writable: string[] public) is
+    class ALLOWED_DIRECTORIES(project: string public, readable: string[] public, writable: string[] public) is
         /// The absolute path for a path from the model.
         ///
         /// Throws a `ToolException` if the path is empty or has `..` in it.
@@ -36,21 +36,21 @@ namespace Agent is
             return if path.starts_with("/") then "/{names |> join("/")}" else _join(project, names) fi
         si
 
-        /// Where a file or folder that can be read is.
+        /// Where a file or directory that can be read is.
         ///
         /// - path: an absolute path without symbolic links
         ///
         /// Throws a `ToolException` if it can't be read.
-        to_read(path: string) -> PLACE is
-            let place = _find([project] ++ readable ++ writable, path)
+        resolve_for_reading(path: string) -> RESOLVED_PATH is
+            let resolved = _find([project] ++ readable ++ writable, path)
 
-            if !place? then
+            if !resolved? then
                 throw ToolException("{path} is outside the folders that you can read: {_shown([project] ++ readable ++ writable)}")
             fi
 
-            _check(place, path)
+            _check(resolved, path)
 
-            return place
+            return resolved
         si
 
         /// Where a file that can be written is.
@@ -58,10 +58,10 @@ namespace Agent is
         /// - path: an absolute path without symbolic links
         ///
         /// Throws a `ToolException` if it can't be written.
-        to_write(path: string) -> PLACE is
-            let place = _find(writable, path)
+        resolve_for_writing(path: string) -> RESOLVED_PATH is
+            let resolved = _find(writable, path)
 
-            if !place? then
+            if !resolved? then
                 throw ToolException(
                     if writable.count > 0 then
                         "{path} is outside the folders that you can write in: {_shown(writable)}"
@@ -70,17 +70,17 @@ namespace Agent is
                     fi)
             fi
 
-            _check(place, path)
+            _check(resolved, path)
 
-            if place.names.count == 0 then
+            if resolved.components.count == 0 then
                 throw ToolException("{path} is a folder")
             fi
 
-            return place
+            return resolved
         si
 
         // The root that is nearest to the path.
-        _find(roots: string{}, path: string) -> PLACE? is
+        _find(roots: string{}, path: string) -> RESOLVED_PATH? is
             let names = _names(path)
             let nearest: string? mut = null
             let depth mut = -1
@@ -94,19 +94,19 @@ namespace Agent is
                 fi
             od
 
-            return if nearest? then PLACE(nearest, names |> skip(depth) |> LIST()) else null fi
+            return if nearest? then RESOLVED_PATH(nearest, names |> skip(depth) |> LIST()) else null fi
         si
 
         // Hidden files can have credentials in them, or settings that other programs follow.
-        _check(place: PLACE, path: string) is
-            if place.names |> any(n => n.starts_with(".")) then
+        _check(resolved: RESOLVED_PATH, path: string) is
+            if resolved.components |> any(n => n.starts_with(".")) then
                 throw ToolException("{path} is hidden, so you can't use it")
             fi
         si
 
         _names(path: string) -> LIST[string] => path.split('/') |> filter(n => n !~ "" /\ n !~ ".") |> LIST()
 
-        _join(folder: string, names: string[]) -> string => "/{(_names(folder) ++ names) |> join("/")}"
+        _join(directory: string, names: string[]) -> string => "/{(_names(directory) ++ names) |> join("/")}"
 
         _shown(roots: string{}) -> string => roots |> SET() |> join(", ")
     si

@@ -3,21 +3,21 @@ namespace Agent is
     use Concurrency.Future
 
     /// The tools for files: `list_files`, `read_file`, `search`, `edit_file`, `create_file` and `delete_file`.
-    class FILE_TOOLS is
+    class FileTools is
         /// All of them.
         ///
         /// - sources: the files that they use
         /// - compiler: checks the project after each change to a source file. It can be null
-        all(sources: SOURCE_FILES, compiler: COMPILER?) -> Tool[] static =>
+        all(sources: TEXT_FILES, compiler: COMPILER?) -> Tool[] static =>
             [LIST_FILES(sources), READ_FILE(sources), SEARCH(sources), EDIT_FILE(sources, compiler), CREATE_FILE(sources, compiler), DELETE_FILE(sources, compiler)]
 
         /// All of them, without a compiler.
-        all(sources: SOURCE_FILES) -> Tool[] static => all(sources, null)
+        all(sources: TEXT_FILES) -> Tool[] static => all(sources, null)
 
         init() is si
     si
 
-    class _LINES is
+    class _Lines is
         // The lines of a text, without the empty one after the last line end.
         of(text: string) -> LIST[string] static is
             let result = text.replace("\r\n", "\n").split('\n') |> LIST()
@@ -39,12 +39,12 @@ namespace Agent is
             fi
         si
 
-        join(folder: string, name: string) -> string static =>
-            if folder =~ "." \/ folder =~ "" then name else "{folder.trim_end('/')}/{name}" fi
+        join(directory: string, name: string) -> string static =>
+            if directory =~ "." \/ directory =~ "" then name else "{directory.trim_end('/')}/{name}" fi
     si
 
-    class LIST_FILES(sources: SOURCE_FILES): Tool is
-        MOST_NAMES: int static => 200
+    class LIST_FILES(sources: TEXT_FILES): Tool is
+        MAX_ENTRIES: int static => 200
 
         _sources
 
@@ -55,22 +55,22 @@ namespace Agent is
         run(arguments: ARGUMENTS) -> Future[string] is
             let path = arguments.optional_text("path") ?? "."
             let entries = _sources.list(if path =~ "" then "." else path fi)
-            let names = entries |> take(MOST_NAMES) |> map(e => if e.is_folder then "{e.name}/" else e.name fi) |> join("\n")
+            let names = entries |> take(MAX_ENTRIES) |> map(e => if e.is_directory then "{e.name}/" else e.name fi) |> join("\n")
 
             return Future.from_result(
                 if entries.count == 0 then
                     "the folder is empty"
-                elif entries.count > MOST_NAMES then
-                    "{names}\n(cut: these are the first {MOST_NAMES} of {entries.count} names)"
+                elif entries.count > MAX_ENTRIES then
+                    "{names}\n(cut: these are the first {MAX_ENTRIES} of {entries.count} names)"
                 else
                     names
                 fi)
         si
     si
 
-    class READ_FILE(sources: SOURCE_FILES): Tool is
-        MOST_LINES: int static => 400
-        MOST_CHARACTERS: int static => 32_000
+    class READ_FILE(sources: TEXT_FILES): Tool is
+        MAX_LINES: int static => 400
+        MAX_CHARACTERS: int static => 32_000
 
         _sources
 
@@ -80,14 +80,14 @@ namespace Agent is
             "Read a file before you edit it."
         parameters: PARAMETER[] => [
             PARAMETER.text("path", "The file."),
-            PARAMETER.optional_number("first", "The number of the first line. If you leave it out, it's 1."),
-            PARAMETER.optional_number("count", "The number of lines. The most is {MOST_LINES}.")
+            PARAMETER.optional_integer("first", "The number of the first line. If you leave it out, it's 1."),
+            PARAMETER.optional_integer("count", "The number of lines. The most is {MAX_LINES}.")
         ]
 
         run(arguments: ARGUMENTS) -> Future[string] is
             let path = arguments.text("path")
-            let lines = _LINES.of(_sources.read(path))
-            let first = max(arguments.number("first") ?? 1, 1)
+            let lines = _Lines.of(_sources.read(path))
+            let first = max(arguments.integer("first") ?? 1, 1)
 
             if lines.count == 0 then
                 return Future.from_result("the file is empty")
@@ -97,14 +97,14 @@ namespace Agent is
                 throw ToolException("{path} has only {lines.count} lines")
             fi
 
-            let wanted = clamp(arguments.number("count") ?? MOST_LINES, 1, MOST_LINES)
+            let wanted = clamp(arguments.integer("count") ?? MAX_LINES, 1, MAX_LINES)
             let count mut = 0
             let length mut = 0
 
             while count < wanted /\ first + count <= lines.count do
                 length = length + lines[first + count - 1].length + 8
 
-                if length > MOST_CHARACTERS then
+                if length > MAX_CHARACTERS then
                     break
                 fi
 
@@ -115,7 +115,7 @@ namespace Agent is
                 throw ToolException("line {first} of {path} is too long to read")
             fi
 
-            let text = _LINES.numbered(lines, first, count)
+            let text = _Lines.numbered(lines, first, count)
             let last = first + count - 1
 
             return Future.from_result(
@@ -127,13 +127,13 @@ namespace Agent is
         si
     si
 
-    class SEARCH(sources: SOURCE_FILES): Tool is
-        MOST_MATCHES: int static => 50
-        MOST_FILES: int static => 2_000
-        MOST_CHARACTERS: int static => 200
+    class SEARCH(sources: TEXT_FILES): Tool is
+        MAX_MATCHES: int static => 50
+        MAX_FILES: int static => 2_000
+        MAX_LINE_LENGTH: int static => 200
 
-        // Folders for build output.
-        _OUTPUT: string[] static => ["out", "bin", "obj", "node_modules"]
+        // Directories for build output.
+        _BUILD_DIRECTORIES: string[] static => ["out", "bin", "obj", "node_modules"]
 
         _sources
 
@@ -154,35 +154,35 @@ namespace Agent is
             fi
 
             let given = arguments.optional_text("path") ?? "."
-            let folders = LIST[string]([if given =~ "" then "." else given fi])
+            let directories = LIST[string]([if given =~ "" then "." else given fi])
             let found = LIST[string]()
             let next mut = 0
             let files mut = 0
 
-            // A folder that isn't there is a mistake, but one that can't be read further down is left out.
-            _sources.list(folders[0])
+            // A directory that isn't there is a mistake, but one that can't be read further down is left out.
+            _sources.list(directories[0])
 
-            while next < folders.count do
-                let folder = folders[next]
+            while next < directories.count do
+                let directory = directories[next]
 
                 next = next + 1
 
-                for entry in _entries(folder) do
-                    let path = _LINES.join(folder, entry.name)
+                for entry in _entries(directory) do
+                    let path = _Lines.join(directory, entry.name)
 
-                    if entry.is_folder then
-                        if !(_OUTPUT |> any(n => n =~ entry.name)) then
-                            folders.add(path)
+                    if entry.is_directory then
+                        if !(_BUILD_DIRECTORIES |> any(n => n =~ entry.name)) then
+                            directories.add(path)
                         fi
                     else
                         files = files + 1
 
-                        if files > MOST_FILES then
-                            return Future.from_result(_result(found, "only the first {MOST_FILES} files were searched. Search a smaller folder"))
+                        if files > MAX_FILES then
+                            return Future.from_result(_result(found, "only the first {MAX_FILES} files were searched. Search a smaller folder"))
                         fi
 
                         if !_search(path, text, found) then
-                            return Future.from_result(_result(found, "there are more than {MOST_MATCHES}. Search a smaller folder"))
+                            return Future.from_result(_result(found, "there are more than {MAX_MATCHES}. Search a smaller folder"))
                         fi
                     fi
                 od
@@ -191,9 +191,9 @@ namespace Agent is
             return Future.from_result(_result(found, null))
         si
 
-        _entries(folder: string) -> ENTRY[] is
+        _entries(directory: string) -> DIRECTORY_ENTRY[] is
             try
-                return _sources.list(folder)
+                return _sources.list(directory)
             catch e: ToolException
                 return []
             yrt
@@ -204,20 +204,20 @@ namespace Agent is
             let lines: LIST[string] mut
 
             try
-                lines = _LINES.of(_sources.read(path))
+                lines = _Lines.of(_sources.read(path))
             catch e: ToolException
                 return true
             yrt
 
             for i in 0..lines.count do
                 if lines[i].contains(text) then
-                    if found.count == MOST_MATCHES then
+                    if found.count == MAX_MATCHES then
                         return false
                     fi
 
                     let line = lines[i].trim()
 
-                    found.add("{path}:{i + 1}: {if line.length > MOST_CHARACTERS then "{line.substring(0, MOST_CHARACTERS)}…" else line fi}")
+                    found.add("{path}:{i + 1}: {if line.length > MAX_LINE_LENGTH then "{line.substring(0, MAX_LINE_LENGTH)}…" else line fi}")
                 fi
             od
 
@@ -231,7 +231,7 @@ namespace Agent is
         si
     si
 
-    class EDIT_FILE(sources: SOURCE_FILES, compiler: COMPILER?): Tool is
+    class EDIT_FILE(sources: TEXT_FILES, compiler: COMPILER?): Tool is
         _sources
         _compiler
 
@@ -263,7 +263,7 @@ namespace Agent is
                 throw ToolException("old_text is empty. To make a new file, use create_file")
             fi
 
-            _LINES.check_not_numbered(path, new_text)
+            _Lines.check_not_numbered(path, new_text)
 
             if old =~ new_text then
                 throw ToolException("old_text and new_text are the same")
@@ -291,15 +291,15 @@ namespace Agent is
             let first = _line_at(content, at)
             let count = new_text.split('\n').count
 
-            return "done. The file now has:\n{_LINES.numbered(_LINES.of(result), first - 2, count + 4)}{await CHECK.after(path, _compiler)}"
+            return "done. The file now has:\n{_Lines.numbered(_Lines.of(result), first - 2, count + 4)}{await CHECK.report_after_change(path, _compiler)}"
         si
 
         _line_at(content: string, index: int) -> int => (content.substring(0, index) |> count(c => c == '\n')) + 1
 
         // Why the old text wasn't found. If only the spaces at the ends of lines are different, this gives the lines as they are.
         _near(path: string, content: string, old: string) -> string is
-            let lines = _LINES.of(content)
-            let wanted = _LINES.of(old) |> map(l => l.trim()) |> LIST()
+            let lines = _Lines.of(content)
+            let wanted = _Lines.of(old) |> map(l => l.trim()) |> LIST()
 
             for i in 0::lines.count - wanted.count do
                 if 0..wanted.count |> all(j => lines[i + j].trim() =~ wanted[j]) then
@@ -313,8 +313,8 @@ namespace Agent is
         si
     si
 
-    class CREATE_FILE(sources: SOURCE_FILES, compiler: COMPILER?): Tool is
-        MOST_CHARACTERS: int static => 64_000
+    class CREATE_FILE(sources: TEXT_FILES, compiler: COMPILER?): Tool is
+        MAX_CHARACTERS: int static => 64_000
 
         _sources
         _compiler
@@ -330,18 +330,18 @@ namespace Agent is
             let path = arguments.text("path")
             let text = arguments.text("text")
 
-            if text.length > MOST_CHARACTERS then
-                throw ToolException("the text is too long: the most is {MOST_CHARACTERS} characters")
+            if text.length > MAX_CHARACTERS then
+                throw ToolException("the text is too long: the most is {MAX_CHARACTERS} characters")
             fi
 
-            _LINES.check_not_numbered(path, text)
+            _Lines.check_not_numbered(path, text)
             _sources.create(path, text)
 
-            return "done{await CHECK.after(path, _compiler)}"
+            return "done{await CHECK.report_after_change(path, _compiler)}"
         si
     si
 
-    class DELETE_FILE(sources: SOURCE_FILES, compiler: COMPILER?): Tool is
+    class DELETE_FILE(sources: TEXT_FILES, compiler: COMPILER?): Tool is
         _sources
         _compiler
 
@@ -354,7 +354,7 @@ namespace Agent is
 
             _sources.delete(path)
 
-            return "done{await CHECK.after(path, _compiler)}"
+            return "done{await CHECK.report_after_change(path, _compiler)}"
         si
     si
 si

@@ -5,66 +5,66 @@ namespace Agent is
 
     /// A language model. Each API is an implementation of this, and nothing else knows its wire format.
     trait Model open is
-        /// Asks for the next reply, and returns when it starts.
+        /// Sends a request, and returns when the response starts.
         ///
         /// Throws an `AgentException` if the model can't be reached, or refuses the request.
-        send(request: REQUEST) -> Future[Reply]
+        send(request: REQUEST) -> Future[ResponseStream]
     si
 
-    /// What a model needs to reply.
+    /// A request to a model.
     ///
-    /// - instructions: what it's told before the conversation
+    /// - system_prompt: the system prompt
     /// - tools: what it can do. They are the same for the whole conversation
-    /// - turns: what was said so far, which starts and ends with the user
-    /// - most_tokens: the most that the reply can have
-    class REQUEST(instructions: string public, tools: Tool[] public, turns: Turn[] public, most_tokens: int public);
+    /// - messages: the conversation so far, which starts and ends with the user
+    /// - max_output_tokens: the limit on output tokens
+    class REQUEST(system_prompt: string public, tools: Tool[] public, messages: Message[] public, max_output_tokens: int public);
 
-    /// A streaming reply. Disposing it cancels it.
-    trait Reply: Ghul.Disposable open is
+    /// A streaming response. Disposing it cancels it.
+    trait ResponseStream: Ghul.Disposable open is
         /// What arrived next. The last one is an `END`.
         ///
-        /// Throws an `AgentException` if the rest of the reply doesn't arrive.
-        next() -> Future[ReplyEvent]
+        /// Throws an `AgentException` if the rest of the response doesn't arrive.
+        next() -> Future[ResponseEvent]
     si
 
-    /// An event of a streaming reply.
-    union ReplyEvent is
+    /// An event of a streaming response.
+    union ResponseEvent is
         /// A piece of the text for the user.
         TEXT(text: string);
 
         /// A piece of the model's thinking.
         THINKING(text: string);
 
-        /// The end, with the whole reply.
-        END(reply: WHOLE_REPLY);
+        /// The end, with the complete response.
+        END(response: RESPONSE);
     si
 
-    /// Why a reply ended.
+    /// Why a response ended.
     enum StopReason is
         /// The model finished its turn.
         FINISHED,
 
         /// The model waits for tool results.
-        CALLS,
+        TOOL_CALLS,
 
-        /// The reply reached the limit on output tokens.
-        CUT_OFF,
+        /// The response reached the limit on output tokens.
+        MAX_TOKENS,
 
         /// The model paused, and goes on when it's asked again.
         PAUSED,
 
-        /// The model wrote a tool call that its service couldn't parse, so it arrived as text. The agent drops the reply and asks again.
-        MALFORMED_CALL,
+        /// The model wrote a tool call that its service couldn't parse, so it arrived as text. The agent drops the response and asks again.
+        MALFORMED_TOOL_CALL,
 
         /// A refusal.
-        DECLINED,
+        REFUSED,
 
         /// The context window is full.
-        TOO_LONG
+        CONTEXT_WINDOW_EXCEEDED
     si
 
-    /// A part of a reply.
-    union ReplyPart is
+    /// A content block of a response.
+    union ResponseBlock is
         /// Text for the user.
         TEXT(text: string);
 
@@ -72,7 +72,7 @@ namespace Agent is
         THINKING(text: string);
 
         /// A tool call.
-        CALL(call: TOOL_CALL);
+        TOOL_CALL(call: Agent.TOOL_CALL);
     si
 
     /// A tool call.
@@ -83,20 +83,20 @@ namespace Agent is
     /// - is_valid: whether the model wrote its arguments correctly. If not, `arguments` is empty
     class TOOL_CALL(id: string public, tool: string public, arguments: Value public, is_valid: bool public);
 
-    /// A reply that has arrived.
+    /// A complete response.
     ///
-    /// - parts: what the model said, in order
-    /// - reason: why it ended
+    /// - blocks: its content blocks, in order
+    /// - stop_reason: why it ended
     /// - usage: how many tokens it took
-    /// - original: the reply as the model's service sent it, for the implementation of `Model` that made this. It can need that to
-    ///   send the reply back unchanged. It's null if it doesn't
-    class WHOLE_REPLY(parts: ReplyPart[] public, reason: StopReason public, usage: USAGE public, original: object? public) is
+    /// - original: the response as the model's service sent it, for the implementation of `Model` that made this. It can need that to
+    ///   send the response back unchanged. It's null if it doesn't
+    class RESPONSE(blocks: ResponseBlock[] public, stop_reason: StopReason public, usage: USAGE public, original: object? public) is
         /// The tool calls in it, in order.
         calls: TOOL_CALL[] is
             let result = LIST[TOOL_CALL]()
 
-            for part in parts do
-                if let c: ReplyPart.CALL = part then
+            for block in blocks do
+                if let c: ResponseBlock.TOOL_CALL = block then
                     result.add(c.call)
                 fi
             od
@@ -107,8 +107,8 @@ namespace Agent is
 
     /// The token usage of a request.
     ///
-    /// - input: the number in the request
-    /// - cached: how many of those the service had kept from an earlier request
-    /// - output: the number in the reply
-    class USAGE(input: long public, cached: long public, output: long public);
+    /// - input_tokens: the number in the request
+    /// - cached_tokens: how many of those the service read from its prompt cache
+    /// - output_tokens: the number in the response
+    class USAGE(input_tokens: long public, cached_tokens: long public, output_tokens: long public);
 si

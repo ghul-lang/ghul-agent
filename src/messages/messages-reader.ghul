@@ -2,7 +2,7 @@ namespace Agent is
     use default
     use Json.Value
 
-    /// Assembles a reply from the events of a Messages API stream. It keeps every content block as it came, also those of a kind that it
+    /// Assembles a response from the events of a Messages API stream. It keeps every content block as it came, also those of a kind that it
     /// doesn't know, because the service can require them back unchanged. Blocks can overlap: llama-server starts one before the
     /// last one stops.
     class MESSAGES_READER is
@@ -32,7 +32,7 @@ namespace Agent is
         /// - data: the event's data, which is JSON
         ///
         /// Throws an `AgentException` if the event says that the service failed, or isn't JSON.
-        accept(data: string) -> ReplyEvent? is
+        accept(data: string) -> ResponseEvent? is
             let event = _parse(data)
 
             case text_of(event, "type") ?? ""
@@ -67,7 +67,7 @@ namespace Agent is
                     _finish(index)
                 od
 
-                return ReplyEvent.END(_whole())
+                return ResponseEvent.END(_whole())
             when "error" then
                 throw AgentException("the model's service failed: {error_text(event) ?? "it didn't say why"}")
             else
@@ -98,13 +98,13 @@ namespace Agent is
                 null
             fi
 
-        _whole() -> WHOLE_REPLY is
+        _whole() -> RESPONSE is
             // Services refuse a request that has a block with empty text.
             let order = _order |> filter(i => !_is_empty_text(_blocks[i])) |> LIST()
 
             return
-                WHOLE_REPLY(
-                    [_part(i, _blocks[i]) for i in order] |> filter(p => p?) |> map(p => p!) |> list(),
+                RESPONSE(
+                    [_to_block(i, _blocks[i]) for i in order] |> filter(p => p?) |> map(p => p!) |> list(),
                     _reason,
                     USAGE(_input, _cached, _output),
                     MESSAGES_BLOCKS(order |> map(i => _blocks[i]) |> LIST()))
@@ -112,21 +112,21 @@ namespace Agent is
 
         _reason: StopReason =>
             case _stop_reason ?? ""
-            when "tool_use" then StopReason.CALLS
-            when "max_tokens" then StopReason.CUT_OFF
+            when "tool_use" then StopReason.TOOL_CALLS
+            when "max_tokens" then StopReason.MAX_TOKENS
             when "pause_turn" then StopReason.PAUSED
-            when "refusal" then StopReason.DECLINED
-            when "model_context_window_exceeded" then StopReason.TOO_LONG
+            when "refusal" then StopReason.REFUSED
+            when "model_context_window_exceeded" then StopReason.CONTEXT_WINDOW_EXCEEDED
             else StopReason.FINISHED
             esac
 
         // Null for a kind that this doesn't know.
-        _part(index: int, block: Value) -> ReplyPart? =>
+        _to_block(index: int, block: Value) -> ResponseBlock? =>
             case text_of(block, "type") ?? ""
-            when "text" then ReplyPart.TEXT(text_of(block, "text") ?? "")
-            when "thinking" then ReplyPart.THINKING(text_of(block, "thinking") ?? "")
+            when "text" then ResponseBlock.TEXT(text_of(block, "text") ?? "")
+            when "thinking" then ResponseBlock.THINKING(text_of(block, "thinking") ?? "")
             when "tool_use" then
-                ReplyPart.CALL(
+                ResponseBlock.TOOL_CALL(
                     TOOL_CALL(
                         text_of(block, "id") ?? "",
                         text_of(block, "name") ?? "",
@@ -139,7 +139,7 @@ namespace Agent is
             try
                 return Json.parse(data)
             catch e: Json.ParseException
-                throw AgentException("the model's reply isn't in the expected format")
+                throw AgentException("the model's response isn't in the expected format")
             yrt
         si
 
@@ -160,20 +160,20 @@ namespace Agent is
             fi
         si
 
-        _extend(index: int, block: Value, delta: Value) -> ReplyEvent? is
+        _extend(index: int, block: Value, delta: Value) -> ResponseEvent? is
             case text_of(delta, "type") ?? ""
             when "text_delta" then
                 let text = text_of(delta, "text") ?? ""
 
                 _append(block, "text", text)
 
-                return ReplyEvent.TEXT(text)
+                return ResponseEvent.TEXT(text)
             when "thinking_delta" then
                 let text = text_of(delta, "thinking") ?? ""
 
                 _append(block, "thinking", text)
 
-                return ReplyEvent.THINKING(text)
+                return ResponseEvent.THINKING(text)
             when "signature_delta" then
                 Json.set(block, "signature", Json.of(text_of(delta, "signature") ?? ""))
             when "input_json_delta" then
@@ -234,7 +234,7 @@ namespace Agent is
         si
     si
 
-    /// The blocks of a reply as they came.
+    /// The blocks of a response as they came.
     ///
     /// - blocks: each is a JSON object
     class MESSAGES_BLOCKS(blocks: LIST[Value] public);

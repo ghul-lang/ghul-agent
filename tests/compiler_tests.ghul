@@ -1,18 +1,18 @@
 use default
-use Agent.PROBLEM
-use Agent.LINE
+use Agent.DIAGNOSTIC
+use Agent.SOURCE_LOCATION
 use Agent.ToolException
 use Concurrency.Future
 use Json.Value
 
-// An analyzer that remembers what it was sent. It reports an error for each line that has `wrong` in it, one file in each reply.
-class PRETEND_ANALYZER: Agent.Analyzer is
+// An analyzer that remembers what it was sent. It reports an error for each line that has `wrong` in it, one file in each response.
+class SIMULATED_ANALYZER: Agent.Analyzer is
     files: MAP[string, string]
     requests: LIST[Value]
     session: int public
 
-    // What it replies to anything but an edit or a compile.
-    reply: string public
+    // What it responds with to anything but an edit or a compile.
+    response: string public
 
     _known: MAP[string, string]
     _waiting: LIST[string]
@@ -20,7 +20,7 @@ class PRETEND_ANALYZER: Agent.Analyzer is
     init() is
         files = MAP[string, string]()
         requests = LIST[Value]()
-        reply = "{{}}"
+        response = "{{}}"
         _known = MAP[string, string]()
         _waiting = LIST[string]()
     si
@@ -33,10 +33,10 @@ class PRETEND_ANALYZER: Agent.Analyzer is
 
     commands: string => requests |> map(r => Json.as_string(Json.get(r, "command") ?? Json.of("")) ?? "") |> join(" ")
 
-    sources() -> Future[Agent.SOURCE[]] =>
-        Future.from_result(files |> map(f => Agent.SOURCE(f.key, "/p/{f.key}", f.value)) |> list())
+    sources() -> Future[Agent.SOURCE_FILE[]] =>
+        Future.from_result(files |> map(f => Agent.SOURCE_FILE(f.key, "/p/{f.key}", f.value)) |> list())
 
-    ask(request: string) -> Future[string] is
+    send(request: string) -> Future[string] is
         let value = Json.parse(request)
         let command = Json.as_string(Json.get(value, "command") ?? Json.of("")) ?? ""
 
@@ -50,7 +50,7 @@ class PRETEND_ANALYZER: Agent.Analyzer is
                 _waiting.add(path)
             od
         elif command !~ "compile" then
-            return Future.from_result(reply)
+            return Future.from_result(response)
         fi
 
         return Future.from_result(_diagnostics())
@@ -76,7 +76,7 @@ check(compiler: Agent.COMPILER) -> string => Agent.CHECK.report(compiler.check()
 
 @test()
 only_sends_what_changed() is
-    let analyzer = PRETEND_ANALYZER()
+    let analyzer = SIMULATED_ANALYZER()
     let compiler = Agent.COMPILER(analyzer)
 
     analyzer.files["a.ghul"] = "one\nwrong"
@@ -95,7 +95,7 @@ si
 
 @test()
 a_file_that_is_gone_is_empty() is
-    let analyzer = PRETEND_ANALYZER()
+    let analyzer = SIMULATED_ANALYZER()
     let compiler = Agent.COMPILER(analyzer)
 
     analyzer.files["a.ghul"] = "wrong"
@@ -109,7 +109,7 @@ si
 
 @test()
 a_new_session_gets_everything() is
-    let analyzer = PRETEND_ANALYZER()
+    let analyzer = SIMULATED_ANALYZER()
     let compiler = Agent.COMPILER(analyzer)
 
     analyzer.files["a.ghul"] = "wrong"
@@ -122,29 +122,29 @@ si
 
 @test()
 finds_a_name_in_a_line() is
-    let analyzer = PRETEND_ANALYZER()
+    let analyzer = SIMULATED_ANALYZER()
     let compiler = Agent.COMPILER(analyzer)
 
     analyzer.files["a.ghul"] = "let counts = count + 1"
-    analyzer.reply = "{{\"locations\":[{{\"file\":\"/p/a.ghul\",\"start_line\":1}},{{\"file\":\"/library.ghul\",\"start_line\":7}}]}}"
+    analyzer.response = "{{\"locations\":[{{\"file\":\"/p/a.ghul\",\"start_line\":1}},{{\"file\":\"/library.ghul\",\"start_line\":7}}]}}"
 
     let found = compiler.references("a.ghul", 1, "count").result
 
     assert found.count == 1 /\ found[0].text =~ "let counts = count + 1"
     assert Json.write(analyzer.requests[1]).contains("14")
-    assert refused(() => compiler.references("a.ghul", 1, "coun").result.count.to_string()).contains("doesn't have the name coun")
-    assert refused(() => compiler.references("a.ghul", 9, "count").result.count.to_string()).contains("doesn't have a line 9")
-    assert refused(() => compiler.references("c.ghul", 1, "count").result.count.to_string()).contains("isn't a source file")
+    assert tool_error(() => compiler.references("a.ghul", 1, "coun").result.count.to_string()).contains("doesn't have the name coun")
+    assert tool_error(() => compiler.references("a.ghul", 9, "count").result.count.to_string()).contains("doesn't have a line 9")
+    assert tool_error(() => compiler.references("c.ghul", 1, "count").result.count.to_string()).contains("isn't a source file")
 si
 
 @test()
 the_nearest_name_is_first() is
-    let analyzer = PRETEND_ANALYZER()
+    let analyzer = SIMULATED_ANALYZER()
     let compiler = Agent.COMPILER(analyzer)
     let symbol = (text: string) => "{{\"search_description\":\"{text}\",\"qualifier\":\"Q\",\"name_line\":3}}"
 
     analyzer.files["a.ghul"] = "x"
-    analyzer.reply =
+    analyzer.response =
         "{{\"files\":[{{\"path\":\"/library.ghul\",\"symbols\":[{symbol("take_while(n: int)")},{symbol("TAKE")},{symbol("take(n: int)")},{symbol("f(take: int)")}]}},"
         "{{\"path\":\"/p/a.ghul\",\"symbols\":[{symbol("take(s: string)")}]}}]}}"
 
@@ -154,7 +154,7 @@ si
 
 @test()
 many_problems_are_cut() is
-    let report = Agent.CHECK.report(1::25 |> map(i => PROBLEM(LINE("a.ghul", i, "x"), true, "bad")) |> list())
+    let report = Agent.CHECK.report(1::25 |> map(i => DIAGNOSTIC(SOURCE_LOCATION("a.ghul", i, "x"), true, "bad")) |> list())
 
     assert report.contains("a.ghul:20:") /\ !report.contains("a.ghul:21:")
     assert report.contains("there are 5 more")
@@ -162,22 +162,22 @@ si
 
 @test()
 a_hint_fits_the_message_and_the_line() is
-    let problem = (message: string, line: string) => [PROBLEM(LINE("a.ghul", 1, line), true, message)]
+    let problem = (message: string, line: string) => [DIAGNOSTIC(SOURCE_LOCATION("a.ghul", 1, line), true, message)]
 
-    assert Agent.HINTS.find(problem("operator 'string' '+' 'string' not found", "a + b")).count == 1
-    assert Agent.HINTS.find(problem("expected an expression but found end of input", "a++"))[0].contains("a = a + 1")
-    assert Agent.HINTS.find(problem("expected an expression but found end of input", "a =")).count == 0
+    assert Agent.Hints.find(problem("operator 'string' '+' 'string' not found", "a + b")).count == 1
+    assert Agent.Hints.find(problem("expected an expression but found end of input", "a++"))[0].contains("a = a + 1")
+    assert Agent.Hints.find(problem("expected an expression but found end of input", "a =")).count == 0
 si
 
-class PRETEND_RUNNER(report: string?, result: Agent.RUN): Agent.Runner is
+class SIMULATED_RUNNER(report: string?, result: Agent.RUN_RESULT): Agent.Runner is
     _report
     _result
     arguments: string[]
 
-    limits: string => "No network."
+    restrictions: string => "No network."
     build() -> Future[string?] => Future.from_result[string?](_report)
 
-    run(arguments: string[], input: string) -> Future[Agent.RUN] is
+    run(arguments: string[], input: string) -> Future[Agent.RUN_RESULT] is
         self.arguments = arguments
         return Future.from_result(_result)
     si
@@ -185,13 +185,18 @@ si
 
 @test()
 runs_a_program_that_compiles() is
-    let run = (runner: PRETEND_RUNNER) => Agent.RUN_PROGRAM(runner).run(Agent.ARGUMENTS(Json.parse("{{\"arguments\":\"a  b\"}}"))).result
-    let good = PRETEND_RUNNER(null, Agent.RUN("out", "bad", 3, false))
+    let run = (runner: SIMULATED_RUNNER) => Agent.RUN_PROGRAM(runner).run(Agent.ARGUMENTS(Json.parse("{{\"arguments\":\"a  b\"}}"))).result
+    let good = SIMULATED_RUNNER(null, Agent.RUN_RESULT("out", "bad", 3, false))
 
     assert run(good) =~ "The program wrote:\nout\nIt wrote to standard error:\nbad\nIts exit status is 3."
     assert good.arguments.count == 2
-    assert run(PRETEND_RUNNER(null, Agent.RUN("", "", -1, true))) =~ "The program didn't write anything.\nIt was terminated, because it took too long."
-    assert refused(() => run(PRETEND_RUNNER("oh no", Agent.RUN("", "", 0, false)))).contains("oh no")
+    assert run(SIMULATED_RUNNER(null, Agent.RUN_RESULT("", "", -1, true))) =~ "The program didn't write anything.\nIt was terminated, because it took too long."
+
+    let running = Agent.RUN_RESULT("out", "", 0, false)
+    running.state = "It's still running."
+    assert run(SIMULATED_RUNNER(null, running)) =~ "The program wrote:\nout\nIt's still running."
+
+    assert tool_error(() => run(SIMULATED_RUNNER("oh no", Agent.RUN_RESULT("", "", 0, false)))).contains("oh no")
 si
 
 @test()
@@ -207,7 +212,7 @@ si
 
 @test()
 finds_strings_compared_by_reference() is
-    let analyzer = PRETEND_ANALYZER()
+    let analyzer = SIMULATED_ANALYZER()
     let compiler = Agent.COMPILER(analyzer)
 
     analyzer.files["a.ghul"] = "if a == \"b\" then\nif a =~ \"b\" /\\ n == 1 then\nif \"b\" != a then"

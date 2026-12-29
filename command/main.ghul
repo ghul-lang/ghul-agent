@@ -1,20 +1,20 @@
 use default
 use Agent.CHAT
-use Agent.INSTRUCTIONS
-use Agent.TERMINAL
+use Agent.SystemPrompt
+use Agent.TERMINAL_DISPLAY
 
 USAGE: string =>
     "usage: ghul-agent [options] [request]\n\n"
     "Without a request, it starts a conversation.\n\n"
-    "  --project <folder>  the project (the current folder)\n"
-    "  --write <folder>    a folder that the agent can change files in. You can repeat this\n"
-    "  --read <folder>     another folder that it can read. You can repeat this\n"
+    "  --project <directory>  the project (the current directory)\n"
+    "  --write <directory>  a directory that the agent can change files in. You can repeat this\n"
+    "  --read <directory>  another directory that it can read. You can repeat this\n"
     "  --guide <file>      append this file to the system prompt. You can repeat this\n"
     "  --reference <file>  add a tool that looks things up in this file\n"
     "  --address <url>     the model's service (http://localhost:8181)\n"
     "  --model <name>      the model's name (default)\n"
     "  --thinking          show the model's thinking\n"
-    "  --thinking-tokens <n>  the thinking budget for each reply, in tokens\n\n"
+    "  --thinking-tokens <n>  the thinking budget for each response, in tokens\n\n"
     "If the service needs an API key, set GHUL_AGENT_KEY to it."
 
 /// What the command line says.
@@ -82,7 +82,7 @@ class OPTIONS is
             fi
 
             thinking_tokens = number
-        else throw Agent.AgentException("there isn't an option {name}")
+        else throw Agent.AgentException("unknown option {name}")
         esac
     si
 si
@@ -107,17 +107,17 @@ read_line(prompt: string) -> Concurrency.Future[string?] is
     return line
 si
 
-tools(sources: Agent.SOURCE_FILES, project: LINUX_PROJECT?, reference: string?) -> Agent.Tool[] is
+tools(sources: Agent.TEXT_FILES, project: LINUX_PROJECT?, reference: string?) -> Agent.Tool[] is
     let result = LIST[Agent.Tool]()
 
     if project? then
         let compiler = Agent.COMPILER(project)
 
-        result.add_range(Agent.FILE_TOOLS.all(sources, compiler))
-        result.add_range(Agent.COMPILER_TOOLS.all(compiler))
+        result.add_range(Agent.FileTools.all(sources, compiler))
+        result.add_range(Agent.CompilerTools.all(compiler))
         result.add(Agent.RUN_PROGRAM(project))
     else
-        result.add_range(Agent.FILE_TOOLS.all(sources))
+        result.add_range(Agent.FileTools.all(sources))
     fi
 
     if reference? then
@@ -135,19 +135,19 @@ entry(args: string[]) -> Concurrency.Future[int] is
 
     try
         if args.count > 0 /\ args[0] =~ "--sandbox" then
-            SANDBOX.become(args |> skip(1) |> list())
+            SANDBOX.execute(args |> skip(1) |> list())
         fi
 
         let options = OPTIONS(args)
 
         let files = LINUX_FILES(options.project, options.readable, options.writable)
         let has_color = !IO.Std.is_output_redirected /\ !(Ghul.environment()["NO_COLOR"]?)
-        let terminal = TERMINAL(has_color, options.shows_thinking)
-        let sources = Agent.SOURCE_FILES(files, terminal)
+        let terminal = TERMINAL_DISPLAY(has_color, options.shows_thinking)
+        let sources = Agent.TEXT_FILES(files, terminal)
         let project = use LINUX_PROJECT(files)
-        let can_run = SANDBOX.is_possible
+        let has_sandbox = SANDBOX.is_supported
 
-        if !can_run then
+        if !has_sandbox then
             IO.Std.error.write_line(
                 "ghul-agent: the model can't compile or run the project, because the sandbox isn't supported on this system. "
                 "It needs x86-64, and Linux 6.12 or later with Landlock enabled")
@@ -158,9 +158,9 @@ entry(args: string[]) -> Concurrency.Future[int] is
         let agent =
             Agent.AGENT(
                 Agent.GEMMA_MODEL(model),
-                tools(sources, if can_run then project else null fi, if let r = options.reference then IO.File.read_all_text(r) else null fi),
-                INSTRUCTIONS.write(
-                    files.project, files.writable |> map(f => INSTRUCTIONS.name_in(files.project, f)) |> list(), can_run, guides),
+                tools(sources, if has_sandbox then project else null fi, if let r = options.reference then IO.File.read_all_text(r) else null fi),
+                SystemPrompt.write(
+                    files.project, files.writable |> map(f => SystemPrompt.name_in(files.project, f)) |> list(), has_sandbox, guides),
                 terminal)
 
         let chat = CHAT(agent, sources, terminal)
@@ -169,12 +169,12 @@ entry(args: string[]) -> Concurrency.Future[int] is
         Concurrency.detach(stop_on_interrupt(agent))
 
         if let request = options.request then
-            return if await chat.turn(request) then 0 else 1 fi
+            return if await chat.run_turn(request) then 0 else 1 fi
         fi
 
-        terminal.line(TERMINAL.GRAY, "The project is {files.project}, and requests go to {options.address}.")
-        terminal.line(
-            TERMINAL.GRAY,
+        terminal.write_line(TERMINAL_DISPLAY.GRAY, "The project is {files.project}, and requests go to {options.address}.")
+        terminal.write_line(
+            TERMINAL_DISPLAY.GRAY,
             if files.writable.count == 0 then
                 "The agent can't change files. To let it, use --write."
             else

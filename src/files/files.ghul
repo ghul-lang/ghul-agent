@@ -1,19 +1,19 @@
 namespace Agent is
     use default
 
-    /// Something in a folder.
+    /// Something in a directory.
     ///
-    /// - name: its name, without the folder
-    /// - is_folder: whether it's a folder
-    class ENTRY(name: string public, is_folder: bool public);
+    /// - name: its name, without the directory
+    /// - is_directory: whether it's a directory
+    class DIRECTORY_ENTRY(name: string public, is_directory: bool public);
 
     /// The files that the tools can use. It decides where they can read and write, so a tool passes on the path that the model gave.
-    /// A path is relative to the project's folder, or absolute.
+    /// A path is relative to the project's directory, or absolute.
     ///
     /// Every method throws a `ToolException` if it can't do what was asked, or if it isn't allowed.
     trait Files open is
-        /// Everything in a folder that can be read, in order.
-        list(path: string) -> ENTRY[]
+        /// Everything in a directory that can be read, in order.
+        list(path: string) -> DIRECTORY_ENTRY[]
 
         /// What a file has.
         read(path: string) -> ubyte[]
@@ -21,7 +21,7 @@ namespace Agent is
         /// Replaces everything in a file that exists.
         write(path: string, bytes: ubyte[])
 
-        /// Makes a file that doesn't exist, and the folders that it needs.
+        /// Makes a file that doesn't exist, and the directories that it needs.
         create(path: string, bytes: ubyte[])
 
         /// Deletes a file.

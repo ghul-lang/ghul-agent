@@ -30,14 +30,14 @@ llama-server --model gemma-4-12b.gguf --jinja --ctx-size 65536 --port 8181
 The agent uses `http://localhost:8181` unless you give it another address. If the service needs an API key, set the
 environment variable `GHUL_AGENT_KEY` to it.
 
-Gemma sometimes writes a tool call as text, which `llama-server` can't parse. The agent then drops that reply and asks
+Gemma sometimes writes a tool call as text, which `llama-server` can't parse. The agent then drops that response and asks
 again, up to three times for each of your requests.
 
 The service gets everything that the model reads, including the text of your files.
 
 ## using it
 
-In your project's folder, name the folders that the agent can change:
+In your project's directory, name the directories that the agent can change:
 
 ```sh
 ghul-agent --write src
@@ -58,7 +58,7 @@ run
 The agent doesn't ask before it changes a file. To put back everything that your last request changed, type `/undo`.
 If you or another program changed one of those files since then, the agent leaves that file as it is.
 
-Press Ctrl-C to stop a reply, and type `/quit` to finish.
+Press Ctrl-C to stop a response, and type `/quit` to finish.
 
 To make one request without a conversation, put it at the end of the command:
 
@@ -68,15 +68,15 @@ ghul-agent --write src "Add a comment to each function in src/clock.ghul"
 
 | option | effect |
 | --- | --- |
-| `--project <folder>` | the project's folder. If you leave it out, it's the current folder |
-| `--write <folder>` | let the agent change files in this folder. You can repeat it |
-| `--read <folder>` | let the agent read another folder. You can repeat it |
+| `--project <directory>` | the project's directory. If you leave it out, it's the current directory |
+| `--write <directory>` | let the agent change files in this directory. You can repeat it |
+| `--read <directory>` | let the agent read another directory. You can repeat it |
 | `--guide <file>` | append this file to the system prompt. You can repeat it |
 | `--reference <file>` | add a tool that looks things up in this file, such as ghūl's reference |
 | `--address <url>` | the address of the model's service |
 | `--model <name>` | the model's name, if the service has several |
 | `--thinking` | show the model's thinking |
-| `--thinking-tokens <n>` | set a thinking budget for each reply, in tokens. Some services reject this |
+| `--thinking-tokens <n>` | set a thinking budget for each response, in tokens. Some services reject this |
 
 A small model doesn't know ghūl. To teach it, give it the guides from
 [ghul-agent-guide](https://github.com/ghul-lang/ghul-agent-guide), and let it look things up in
@@ -91,7 +91,7 @@ ghul-agent --write src --thinking-tokens 800 --reference ghul/GHUL.md \
 
 The model can:
 
-- list folders, read files and search for text
+- list directories, read files and search for text
 - edit a file, create a file, and delete a file that it created
 - compile the project, and run its program
 - find a declaration by name, what is in a type, and everything that uses it
@@ -100,22 +100,22 @@ The model can:
 After each change to a source file, the model gets the compiler's errors, so it can correct them. It can't run
 any other program or use the internet.
 
-It can read the project's folder, and the folders that you name with `--write` and `--read`. It can't read hidden files,
+It can read the project's directory, and the directories that you name with `--write` and `--read`. It can't read hidden files,
 such as `.env` or anything in `.git`.
 
-It can write only in the folders that you name with `--write`. If you don't name one, it can't change anything. The
-agent rejects a path that leaves those folders, whether through `..` or a symbolic link. You can't use `--write` with your
-whole home folder.
+It can write only in the directories that you name with `--write`. If you don't name one, it can't change anything. The
+agent rejects a path that leaves those directories, whether through `..` or a symbolic link. You can't use `--write` with your
+whole home directory.
 
 The model decides what your project's program does, so the agent runs it in a sandbox, made with Landlock and seccomp:
 
 - It can't create a socket, so it can't use the network.
 - It can only read files in the project that aren't hidden, and the system's own programs and libraries.
-- It can only write files in a temporary folder, which is deleted when the agent exits.
+- It can only write files in a temporary directory, which is deleted when the agent exits.
 - It can't read your environment variables, or send signals to processes outside the sandbox.
 - It has a memory limit of 256 MB and a timeout of 10 seconds.
 
-The compiler runs in a sandbox too: it can write only in the project's `out` folder and the temporary folder. It can't
+The compiler runs in a sandbox too: it can write only in the project's `out` directory and the temporary directory. It can't
 use the network, so build the project once with `ghul build` before you start the agent. That fetches the libraries that
 the project uses.
 
@@ -131,7 +131,7 @@ Name it in your `ghul-project.json`:
     "ghul-runtime": { "version": ">=64.7.0" },
     "ghul-agent": {
         "git": "https://github.com/ghul-lang/ghul-agent",
-        "version": ">=0.3.0"
+        "version": ">=0.4.0"
     }
 }
 ```
@@ -139,11 +139,11 @@ Name it in your `ghul-project.json`:
 An `Agent.AGENT` needs a model, tools, a system prompt, and a display:
 
 ```ghul
-let sources = Agent.SOURCE_FILES(files, display)
+let sources = Agent.TEXT_FILES(files, display)
 let model = Agent.MESSAGES_MODEL(transport, "default")
-let agent = Agent.AGENT(model, Agent.FILE_TOOLS.all(sources), "You are a coding agent.", display)
+let agent = Agent.AGENT(model, Agent.FileTools.all(sources), "You are a coding agent.", display)
 
-let ending = await agent.ask("Add a comment to each function in src/clock.ghul")
+let result = await agent.run_turn("Add a comment to each function in src/clock.ghul")
 ```
 
 The library doesn't open files or use the network itself. You implement these traits for the system that your program
@@ -152,15 +152,15 @@ runs on:
 | trait | what it does |
 | --- | --- |
 | `Agent.Files` | reads and writes files, and decides which ones the agent can use |
-| `Agent.Transport` | sends a request to the model's service, and streams the reply |
-| `Agent.Display` | shows the reply, the tool calls and the changes |
+| `Agent.Transport` | sends a request to the model's service, and streams the response |
+| `Agent.Display` | shows the response, the tool calls and the changes |
 | `Agent.Analyzer` | starts the compiler, and passes requests to it. You need it only for the tools that use the compiler |
 | `Agent.Runner` | compiles the project and runs its program. You need it only for the tool `run` |
 
 The library has a display, a system prompt and a prompt loop for a program that runs in a terminal:
 
-- `Agent.TERMINAL(has_color, shows_thinking)` is a display that writes to standard output.
-- `Agent.INSTRUCTIONS.write(project, writable, can_run, guides)` writes a system prompt for a ghūl project.
+- `Agent.TERMINAL_DISPLAY(has_color, shows_thinking)` is a display that writes to standard output.
+- `Agent.SystemPrompt.write(project, writable, can_run, guides)` writes a system prompt for a ghūl project.
 - `Agent.CHAT(agent, sources, terminal)` reads the user's requests. Call `run(read_line)`, with a function that shows a prompt and returns
   the line that the user types.
 

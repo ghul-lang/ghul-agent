@@ -2,18 +2,18 @@ use default
 use Agent.ToolException
 use Json.Value
 
-// The tools with the files of a playground.
-class SETUP(place: PLAYGROUND public) is
-    record: RECORD
-    sources: Agent.SOURCE_FILES
+// The tools with the files of a test project.
+class SETUP(test_project: TEST_PROJECT public) is
+    display: RECORDING_DISPLAY
+    sources: Agent.TEXT_FILES
 
     init(..) is
-        record = RECORD()
-        sources = Agent.SOURCE_FILES(place.files, record)
+        display = RECORDING_DISPLAY()
+        sources = Agent.TEXT_FILES(test_project.files, display)
     si
 
     run(name: string, arguments: string) -> string is
-        let tool = Agent.FILE_TOOLS.all(sources) |> find(t => t.name =~ name)
+        let tool = Agent.FileTools.all(sources) |> find(t => t.name =~ name)
 
         return tool!.run(Agent.ARGUMENTS(Json.parse(arguments))).result
     si
@@ -31,109 +31,109 @@ si
 
 @test()
 reads_lines_with_numbers() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
     assert setup.run("read_file", "{{\"path\":\"src/one.ghul\"}}") =~ "1\tfirst\n2\tsecond\n3\tthird"
     assert setup.run("read_file", "{{\"path\":\"src/one.ghul\",\"first\":\"2\",\"count\":1}}") =~
         "2\tsecond\n(cut: the file has 3 lines. To go on, read from line 3)"
-    assert refused(() => setup.run("read_file", "{{\"path\":\"src/one.ghul\",\"first\":4}}")).contains("only 3 lines")
-    assert refused(() => setup.run("read_file", "{{}}")).contains("path is missing")
-    assert refused(() => setup.run("read_file", "{{\"path\":7}}")).contains("has to be text")
-    assert refused(() => setup.run("read_file", "{{\"path\":\"src/one.ghul\",\"first\":1.5}}")).contains("whole number")
+    assert tool_error(() => setup.run("read_file", "{{\"path\":\"src/one.ghul\",\"first\":4}}")).contains("only 3 lines")
+    assert tool_error(() => setup.run("read_file", "{{}}")).contains("path is missing")
+    assert tool_error(() => setup.run("read_file", "{{\"path\":7}}")).contains("has to be text")
+    assert tool_error(() => setup.run("read_file", "{{\"path\":\"src/one.ghul\",\"first\":1.5}}")).contains("whole number")
 si
 
 @test()
 refuses_line_numbers_in_source() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
-    assert refused(() => setup.edit("second", "2\tsecond\n3\tthird")).contains("line numbers")
-    assert refused(() => setup.run("create_file", "{{\"path\":\"src/two.ghul\",\"text\":\"1\\tuse default\"}}")).contains("line numbers")
+    assert tool_error(() => setup.edit("second", "2\tsecond\n3\tthird")).contains("line numbers")
+    assert tool_error(() => setup.run("create_file", "{{\"path\":\"src/two.ghul\",\"text\":\"1\\tuse default\"}}")).contains("line numbers")
     assert setup.run("create_file", "{{\"path\":\"src/table.txt\",\"text\":\"1\\tone\"}}") =~ "done"
     assert setup.edit("second", "\tlet x = 1").starts_with("done")
 si
 
 @test()
 long_files_are_cut() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
-    place.put("project/long.txt", 1::1000 |> map(i => "line {i}\n") |> string())
-    place.put("project/wide.txt", repeat('x', 40_000) |> string())
+    test_project.put("project/long.txt", 1::1000 |> map(i => "line {i}\n") |> string())
+    test_project.put("project/wide.txt", repeat('x', 40_000) |> string())
 
     assert setup.run("read_file", "{{\"path\":\"long.txt\"}}").ends_with("400\tline 400\n(cut: the file has 1000 lines. To go on, read from line 401)")
-    assert refused(() => setup.run("read_file", "{{\"path\":\"wide.txt\"}}")).contains("too long")
+    assert tool_error(() => setup.run("read_file", "{{\"path\":\"wide.txt\"}}")).contains("too long")
 si
 
 @test()
 searches_text() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
-    place.put("project/out/one.ghul", "second\n")
-    place.put("project/src/.git/config", "second\n")
+    test_project.put("project/out/one.ghul", "second\n")
+    test_project.put("project/src/.git/config", "second\n")
 
     assert setup.run("search", "{{\"text\":\"sec\"}}") =~ "src/one.ghul:2: second"
     assert setup.run("search", "{{\"text\":\"secret\"}}") =~ "nothing has that text"
-    assert setup.run("search", "{{\"text\":\"note\",\"path\":\"{place.root}/notes\"}}") =~ "{place.root}/notes/note.txt:1: a note"
-    refused(() => setup.run("search", "{{\"text\":\"secret\",\"path\":\"{place.root}/other\"}}"))
+    assert setup.run("search", "{{\"text\":\"note\",\"path\":\"{test_project.root}/notes\"}}") =~ "{test_project.root}/notes/note.txt:1: a note"
+    tool_error(() => setup.run("search", "{{\"text\":\"secret\",\"path\":\"{test_project.root}/other\"}}"))
 
-    place.put("project/many.txt", repeat("again\n", 60) |> string())
+    test_project.put("project/many.txt", repeat("again\n", 60) |> string())
     assert setup.run("search", "{{\"text\":\"again\"}}").ends_with("(cut: there are more than 50. Search a smaller folder)")
 si
 
 @test()
 edits_text_that_occurs_once() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
     assert setup.edit("second", "2nd\nextra") =~ "done. The file now has:\n1\tfirst\n2\t2nd\n3\textra\n4\tthird"
-    assert place.get("project/src/one.ghul") =~ "first\n2nd\nextra\nthird\n"
-    assert setup.record.changes[0].lines |> map(l => "{l.number}{if l.is_added then "+" else "-" fi}{l.text}") |> join() =~
+    assert test_project.get("project/src/one.ghul") =~ "first\n2nd\nextra\nthird\n"
+    assert setup.display.changes[0].diff |> map(l => "{l.number}{if l.is_added then "+" else "-" fi}{l.text}") |> join() =~
         "2-second, 2+2nd, 3+extra"
-    assert refused(() => setup.edit("ir", "x")).contains("more than once, at lines 1 and 4")
-    assert refused(() => setup.edit("fourth", "x")).contains("isn't in src/one.ghul")
-    assert refused(() => setup.edit("", "x")).contains("empty")
-    assert refused(() => setup.edit("third", "third")).contains("the same")
+    assert tool_error(() => setup.edit("ir", "x")).contains("more than once, at lines 1 and 4")
+    assert tool_error(() => setup.edit("fourth", "x")).contains("isn't in src/one.ghul")
+    assert tool_error(() => setup.edit("", "x")).contains("empty")
+    assert tool_error(() => setup.edit("third", "third")).contains("the same")
 si
 
 @test()
 a_near_miss_gives_the_lines_as_they_are() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
-    place.put("project/src/one.ghul", "a() is\n    b()\n    c()\nsi\n")
+    test_project.put("project/src/one.ghul", "a() is\n    b()\n    c()\nsi\n")
 
-    assert refused(() => setup.edit("  b()\n  c()", "x")) =~ "old_text isn't in src/one.ghul with those spaces. Lines 2 to 3 are:\n    b()\n    c()"
+    assert tool_error(() => setup.edit("  b()\n  c()", "x")) =~ "old_text isn't in src/one.ghul with those spaces. Lines 2 to 3 are:\n    b()\n    c()"
 si
 
 @test()
 line_ends_and_marks_stay() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
-    place.put("project/src/one.ghul", "first\r\nsecond\r\nthird\r\n")
-    IO.File.write_all_bytes("{place.project}/src/one.ghul",
+    test_project.put("project/src/one.ghul", "first\r\nsecond\r\nthird\r\n")
+    IO.File.write_all_bytes("{test_project.project}/src/one.ghul",
         [0xEFub, 0xBBub, 0xBFub] ++ text_bytes("first\r\nsecond\r\nthird\r\n") |> ARRAY())
     setup.edit("first\nsecond", "1\n2")
-    assert IO.File.read_all_bytes("{place.project}/src/one.ghul") |> list() =~
+    assert IO.File.read_all_bytes("{test_project.project}/src/one.ghul") |> list() =~
         ([0xEFub, 0xBBub, 0xBFub] ++ text_bytes("1\r\n2\r\nthird\r\n") |> list())
 si
 
 @test()
 only_text_is_edited() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
-    IO.File.write_all_bytes("{place.project}/src/one.ghul", [0x66ub, 0xFFub, 0x66ub] |> ARRAY())
-    assert refused(() => setup.edit("f", "x")).contains("isn't text")
+    IO.File.write_all_bytes("{test_project.project}/src/one.ghul", [0x66ub, 0xFFub, 0x66ub] |> ARRAY())
+    assert tool_error(() => setup.edit("f", "x")).contains("isn't text")
 si
 
 @test()
 undo_puts_back_the_last_turn() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
     setup.sources.begin_turn()
     setup.edit("first", "1st")
@@ -143,33 +143,33 @@ undo_puts_back_the_last_turn() is
     setup.run("create_file", "{{\"path\":\"src/new.ghul\",\"text\":\"new\"}}")
 
     assert setup.sources.undo() |> join() =~ "src/new.ghul: put back, src/one.ghul: put back"
-    assert place.get("project/src/one.ghul") =~ "1st\nsecond\nthird\n"
-    assert !IO.File.exists("{place.project}/src/new.ghul")
+    assert test_project.get("project/src/one.ghul") =~ "1st\nsecond\nthird\n"
+    assert !IO.File.exists("{test_project.project}/src/new.ghul")
 
     setup.sources.undo()
-    assert place.get("project/src/one.ghul") =~ "first\nsecond\nthird\n"
+    assert test_project.get("project/src/one.ghul") =~ "first\nsecond\nthird\n"
     assert setup.sources.undo().count == 0
 si
 
 @test()
 undo_leaves_what_someone_else_changed() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
     setup.edit("first", "1st")
     setup.edit("second", "2nd")
-    place.put("project/src/one.ghul", "mine")
+    test_project.put("project/src/one.ghul", "mine")
 
     assert setup.sources.undo() |> join() =~ "src/one.ghul: not put back, because it was changed since then"
-    assert place.get("project/src/one.ghul") =~ "mine"
+    assert test_project.get("project/src/one.ghul") =~ "mine"
 si
 
 @test()
 text_can_be_put_in_an_empty_file() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
-    assert refused(() => setup.edit("", "a")).contains("old_text is empty")
+    assert tool_error(() => setup.edit("", "a")).contains("old_text is empty")
     setup.edit("first\nsecond\nthird\n", "")
     assert setup.edit("", "new") =~ "done. The file now has:\n1\tnew"
     assert setup.sources.read("src/one.ghul") =~ "new"
@@ -177,24 +177,24 @@ si
 
 @test()
 only_deletes_what_it_made() is
-    let place = use PLAYGROUND()
-    let setup = SETUP(place)
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
 
-    assert refused(() => setup.run("delete_file", "{{\"path\":\"src/one.ghul\"}}")).contains("you didn't make")
+    assert tool_error(() => setup.run("delete_file", "{{\"path\":\"src/one.ghul\"}}")).contains("you didn't make")
     setup.run("create_file", "{{\"path\":\"src/two.ghul\",\"text\":\"new\"}}")
     setup.sources.begin_turn()
     setup.run("delete_file", "{{\"path\":\"src/two.ghul\"}}")
-    refused(() => setup.sources.read("src/two.ghul"))
+    tool_error(() => setup.sources.read("src/two.ghul"))
 
     assert setup.sources.undo().count == 1
     assert setup.sources.read("src/two.ghul") =~ "new"
     assert setup.sources.undo().count == 1
-    refused(() => setup.sources.read("src/two.ghul"))
-    refused(() => setup.run("delete_file", "{{\"path\":\"src/two.ghul\"}}"))
+    tool_error(() => setup.sources.read("src/two.ghul"))
+    tool_error(() => setup.run("delete_file", "{{\"path\":\"src/two.ghul\"}}"))
 
     // Made and deleted in one turn, which leaves nothing.
     setup.run("create_file", "{{\"path\":\"src/two.ghul\",\"text\":\"new\"}}")
     setup.run("delete_file", "{{\"path\":\"src/two.ghul\"}}")
     setup.sources.undo()
-    refused(() => setup.sources.read("src/two.ghul"))
+    tool_error(() => setup.sources.read("src/two.ghul"))
 si

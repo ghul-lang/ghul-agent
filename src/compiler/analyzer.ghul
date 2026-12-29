@@ -3,23 +3,23 @@ namespace Agent is
 
     /// A source file of the project.
     ///
-    /// - name: the path that the model uses
-    /// - path: the path for the compiler
+    /// - relative_path: the path that the model uses
+    /// - absolute_path: the path for the compiler
     /// - text: what is in it
-    class SOURCE(name: string public, path: string public, text: string public);
+    class SOURCE_FILE(relative_path: string public, absolute_path: string public, text: string public);
 
-    /// The compiler in analysis mode, for the project. Requests and replies are lines of JSON, which
+    /// The compiler in analysis mode, for the project. Requests and responses are lines of JSON, which
     /// `Ghul.Repl.ANALYSIS_MESSAGES` writes and parses.
     ///
     /// Every method throws a `ToolException` if it can't do what was asked.
     trait Analyzer open is
         /// The project's source files as they are now. This starts the analyzer if that is needed.
-        sources() -> Future[SOURCE[]]
+        sources() -> Future[SOURCE_FILE[]]
 
         /// A number that changes when the analyzer is started again. A new one doesn't know what an earlier one was sent.
         session: int
 
-        /// Sends a request, and returns the reply.
-        ask(request: string) -> Future[string]
+        /// Sends a request, and returns the response.
+        send(request: string) -> Future[string]
     si
 si
