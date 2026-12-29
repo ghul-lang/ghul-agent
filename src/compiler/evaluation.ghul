@@ -181,8 +181,9 @@ namespace Agent is
         name: string => "evaluate"
         description: string =>
             "Compiles and runs a few lines of ghūl that can use everything in the project, and gives what they write and the value of the "
-            "last line. The project's own program doesn't run. Every call starts afresh, with the project's files as they are now: it doesn't "
-            "have the variables, functions and `use` lines of earlier calls, so the code has to include everything it needs. Use it to try one function with "
+            "last line. The project's own program doesn't run. The project's files are included as they are now, so call the project's own "
+            "functions. Don't copy them into the code, because that tests the copy and not the project. Every call starts afresh: it doesn't "
+            "have the variables, functions and `use` lines that you wrote in earlier calls, so write those again if you need them. Use it to try one function with "
             "arguments that you choose, instead of changing the program for a test. {_about_pictures} Functions inside other functions, and functions with types "
             "left out, can't be used from here. {_evaluator.restrictions}"
 
