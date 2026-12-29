@@ -210,9 +210,11 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
         return Agent.Evaluation.RAN(result, _read_picture(picture))
     si
 
-    // The manifest with what it inherits from a collection.
+    // The manifest with what it inherits from a collection. If there isn't one, the code is evaluated without a project.
     _effective_manifest() -> Future[string] is
-        _read(MANIFEST)
+        if !(_files.list(".") |> any(e => e.name =~ MANIFEST)) then
+            return "{{}}"
+        fi
 
         let shown = await _run(_ghul(["project", "show"], []), "", BUILD_TIMEOUT_MS)
 

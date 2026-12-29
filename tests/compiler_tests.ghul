@@ -94,6 +94,28 @@ only_sends_what_changed() is
 si
 
 @test()
+says_what_was_not_checked() is
+    let analyzer = SIMULATED_ANALYZER()
+    let compiler = Agent.COMPILER(analyzer)
+    let run_check = () => Agent.CHECK(compiler).run(Agent.ARGUMENTS(Json.object())).result
+    let after = (path: string, is_deleted: bool) => Agent.CHECK.report_after_change(path, is_deleted, compiler).result
+
+    assert run_check().contains("didn't check anything")
+    assert after("other/b.ghul", false).contains("didn't check other/b.ghul")
+    assert after("other/b.ghul", true) =~ ""
+
+    analyzer.files["src/a.ghul"] = "one"
+    assert run_check() =~ "The compiler doesn't report any errors."
+
+    for path in ["src/a.ghul", "./src/a.ghul", "/p/src/a.ghul", "src/../src/a.ghul"] do
+        assert after(path, false) =~ "\n\nThe compiler doesn't report any errors."
+    od
+
+    assert after("/p/other/b.ghul", false).contains("didn't check /p/other/b.ghul")
+    assert after("src/b.ghul", true).contains("doesn't report any errors")
+si
+
+@test()
 a_file_that_is_gone_is_empty() is
     let analyzer = SIMULATED_ANALYZER()
     let compiler = Agent.COMPILER(analyzer)

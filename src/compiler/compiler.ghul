@@ -61,6 +61,35 @@ namespace Agent is
                     |> list()
         si
 
+        /// Whether the last `check` had any files.
+        has_sources: bool => _sources.count > 0
+
+        /// Whether the last `check` had this file. A file of another project isn't one of the project's.
+        ///
+        /// - path: the file's path, as the model wrote it
+        has_checked(path: string) -> bool is
+            let plain = _plain(path)
+
+            return _sources |> any(s => s.relative_path =~ plain \/ s.absolute_path.trim_start('/') =~ plain)
+        si
+
+        // A path without `.` and `..`, and without a `/` at the start.
+        _plain(path: string) -> string static is
+            let result = LIST[string]()
+
+            for name in path.split('/') do
+                if name =~ ".." then
+                    if result.count > 0 then
+                        result.remove_at(result.count - 1)
+                    fi
+                elif name !~ "" /\ name !~ "." then
+                    result.add(name)
+                fi
+            od
+
+            return result |> join("/")
+        si
+
         /// The lines that compare a string literal with `==` or `!=`. That compares references, so it's nearly always a mistake, but the
         /// compiler accepts it.
         reference_comparisons() -> Future[SOURCE_LOCATION[]] is

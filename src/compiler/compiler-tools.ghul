@@ -13,6 +13,9 @@ namespace Agent is
     class CHECK(compiler: COMPILER): Tool is
         MAX_DIAGNOSTICS: int static => 20
 
+        // Why a source file can be missing from the project.
+        OTHER_PROJECTS: string static => "A folder with its own ghul-project.json is another project."
+
         _compiler
 
         name: string => "check"
@@ -20,21 +23,36 @@ namespace Agent is
         parameters: PARAMETER[] => []
 
         run(arguments: ARGUMENTS) -> Future[string] is
-            return "{report(await _compiler.check())}{await _comparisons(_compiler)}"
+            let found = await _compiler.check()
+
+            if !_compiler.has_sources then
+                return "The compiler didn't check anything, because the project doesn't have any source files. {OTHER_PROJECTS}"
+            fi
+
+            return "{report(found)}{await _comparisons(_compiler)}"
         si
 
         /// What to add to the result of a tool that changed a file. It only has the errors: a warning can be about something that was
         /// there before, and a small model then changes that too.
         ///
         /// - path: the file
+        /// - is_deleted: whether the change deleted it
         /// - compiler: null if there isn't one
-        report_after_change(path: string, compiler: COMPILER?) -> Future[string] static is
+        report_after_change(path: string, is_deleted: bool, compiler: COMPILER?) -> Future[string] static is
             if !compiler? \/ !path.ends_with(".ghul") then
                 return ""
             fi
 
             try
-                return "\n\n{report(await compiler.check() |> filter(p => p.is_error) |> list())}{await _comparisons(compiler)}"
+                let found = await compiler.check()
+
+                if !is_deleted /\ !compiler.has_checked(path) then
+                    return "\n\nThe compiler didn't check {path}, because it isn't one of the project's source files. {OTHER_PROJECTS}"
+                elif !compiler.has_sources then
+                    return ""
+                fi
+
+                return "\n\n{report(found |> filter(p => p.is_error) |> list())}{await _comparisons(compiler)}"
             catch e: ToolException
                 // The file has changed all the same.
                 return "\n\nThe project can't be checked: {e.message}"

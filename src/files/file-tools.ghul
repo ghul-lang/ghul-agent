@@ -291,7 +291,7 @@ namespace Agent is
             let first = _line_at(content, at)
             let count = new_text.split('\n').count
 
-            return "done. The file now has:\n{_Lines.numbered(_Lines.of(result), first - 2, count + 4)}{await CHECK.report_after_change(path, _compiler)}"
+            return "done. The file now has:\n{_Lines.numbered(_Lines.of(result), first - 2, count + 4)}{await CHECK.report_after_change(path, false, _compiler)}"
         si
 
         _line_at(content: string, index: int) -> int => (content.substring(0, index) |> count(c => c == '\n')) + 1
@@ -337,7 +337,7 @@ namespace Agent is
             _Lines.check_not_numbered(path, text)
             _sources.create(path, text)
 
-            return "done{await CHECK.report_after_change(path, _compiler)}"
+            return "done{await CHECK.report_after_change(path, false, _compiler)}"
         si
     si
 
@@ -354,7 +354,7 @@ namespace Agent is
 
             _sources.delete(path)
 
-            return "done{await CHECK.report_after_change(path, _compiler)}"
+            return "done{await CHECK.report_after_change(path, true, _compiler)}"
         si
     si
 si
