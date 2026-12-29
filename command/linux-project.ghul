@@ -11,6 +11,9 @@ _make_temporary_directory(template: ARRAY[ubyte]) -> string?
 class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Evaluator, Ghul.Disposable is
     MANIFEST: string static => "ghul-project.json"
 
+    // The manifest to evaluate code with if the project doesn't have one.
+    NO_MANIFEST: string static => "{{ \"dependencies\": {{ \"ghul-runtime\": {{ \"version\": \">=64.7.0\" }} }} }}"
+
     // Their timeouts, in milliseconds.
     BUILD_TIMEOUT_MS: int static => 180_000
     RUN_TIMEOUT_MS: int static => 10_000
@@ -213,7 +216,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
     // The manifest with what it inherits from a collection. If there isn't one, the code is evaluated without a project.
     _effective_manifest() -> Future[string] is
         if !(_files.list(".") |> any(e => e.name =~ MANIFEST)) then
-            return "{{}}"
+            return NO_MANIFEST
         fi
 
         let shown = await _run(_ghul(["project", "show"], []), "", BUILD_TIMEOUT_MS)
