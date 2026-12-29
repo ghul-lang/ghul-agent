@@ -43,6 +43,10 @@ namespace Agent is
         _sources: SOURCE_FILE[]
         _diagnostics: LIST[ANALYSIS_PROBLEM]
 
+        /// The project's directory, as the model writes it, or null. Set this if the analyzer's own paths start somewhere else. Then a
+        /// path in this directory means the same as the path relative to it.
+        project: string? public
+
         init(..) is
             _sent = MAP[string, string]()
             _sources = []
@@ -68,9 +72,16 @@ namespace Agent is
         ///
         /// - path: the file's path, as the model wrote it
         has_checked(path: string) -> bool is
-            let plain = _plain(path)
+            return _find(path)?
+        si
 
-            return _sources |> any(s => s.relative_path =~ plain \/ s.absolute_path.trim_start('/') =~ plain)
+        // The source file with a path that the model wrote, or null.
+        _find(path: string) -> SOURCE_FILE? is
+            let plain = _plain(path)
+            let folder = if let own = project then "{_plain(own)}/" else null fi
+            let relative = if folder? /\ path.starts_with('/') /\ plain.starts_with(folder) then plain.substring(folder.length) else plain fi
+
+            return _sources |> find(s => s.relative_path =~ relative \/ s.absolute_path.trim_start('/') =~ plain)
         si
 
         // A path without `.` and `..`, and without a `/` at the start.
@@ -257,9 +268,7 @@ namespace Agent is
         si
 
         _source(name: string) -> SOURCE_FILE is
-            let plain = if name.starts_with("./") then name.substring(2) else name fi
-
-            if let found = _sources |> find(s => s.relative_path =~ plain \/ s.absolute_path =~ name) then
+            if let found = _find(name) then
                 return found
             fi
 

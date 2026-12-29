@@ -116,6 +116,22 @@ says_what_was_not_checked() is
 si
 
 @test()
+takes_a_path_in_the_project_that_the_analyzer_does_not_have() is
+    let analyzer = SIMULATED_ANALYZER()
+    let compiler = Agent.COMPILER(analyzer)
+
+    analyzer.files["src/a.ghul"] = "one"
+    compiler.check().wait()
+    assert !compiler.has_checked("/shown/here/src/a.ghul")
+
+    compiler.project = "/shown/here"
+    assert compiler.has_checked("/shown/here/src/a.ghul")
+    assert compiler.has_checked("src/a.ghul")
+    assert !compiler.has_checked("/shown/src/a.ghul")
+    assert !compiler.has_checked("shown/here/src/a.ghul")
+si
+
+@test()
 a_file_that_is_gone_is_empty() is
     let analyzer = SIMULATED_ANALYZER()
     let compiler = Agent.COMPILER(analyzer)
