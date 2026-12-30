@@ -123,18 +123,20 @@ class RECORDING_DISPLAY: Agent.Display is
     thinking: Text.StringBuilder
     calls: LIST[string]
     changes: LIST[Agent.FILE_CHANGE]
+    results: LIST[string]
 
     init() is
         text = Text.StringBuilder()
         thinking = Text.StringBuilder()
         calls = LIST[string]()
         changes = LIST[Agent.FILE_CHANGE]()
+        results = LIST[string]()
     si
 
     write_text(text: string) => self.text.append(text)
     write_thinking(text: string) => thinking.append(text)
     start_tool_call(tool: string, summary: string) => calls.add("{tool} {summary}")
-    finish_tool_call(result: Agent.TOOL_RESULT) is si
+    finish_tool_call(result: Agent.TOOL_RESULT) => results.add(result.text)
     show_change(change: Agent.FILE_CHANGE) => changes.add(change)
 si
 

@@ -28,15 +28,17 @@ namespace Agent is
         // How often the agent retries in one turn after a response that it has to drop.
         MAX_RETRIES: int static => 3
 
+        // The result of a tool call that `stop` cancelled.
+        STOPPED: string static => "the user stopped this while it was running"
+
         _model
         _tools
         _system_prompt
         _display
         _conversation: CONVERSATION
 
-        // The current response stream, which `stop` closes.
-        _stream: ResponseStream?
-        _is_stopped: bool
+        // What `stop` cancels: the requests and the cancellable tools of this turn.
+        _scope: Concurrency.Scope
 
         // How often each tool call has failed in this turn: the tool's name, and its arguments as JSON.
         _failures: MAP[(tool: string, arguments: string), int]
@@ -61,6 +63,7 @@ namespace Agent is
 
         init(..) is
             _conversation = CONVERSATION()
+            _scope = Concurrency.Scope()
             _failures = MAP[(tool: string, arguments: string), int]()
             usage = USAGE(0L, 0L, 0L, 0L)
             max_output_tokens = 16_000
@@ -81,7 +84,7 @@ namespace Agent is
             assert !is_busy
 
             is_busy = true
-            _is_stopped = false
+            _scope = Concurrency.Scope()
             _failures.clear()
             requests = 0
             usage = USAGE(0L, 0L, 0L, 0L)
@@ -92,17 +95,17 @@ namespace Agent is
 
                 return await _run_requests()
             catch e: AgentException
-                return if _is_stopped then TurnResult.STOPPED else TurnResult.FAILED(e.message) fi
+                return if _scope.is_cancelled then TurnResult.STOPPED else TurnResult.FAILED(e.message) fi
             finally
                 is_busy = false
             yrt
         si
 
-        /// Cancels the turn. A partial response is dropped, and a tool that is running finishes first.
+        /// Cancels the turn. A partial response is dropped, and a program that is running is terminated. A tool that changes files
+        /// finishes first.
         stop() is
             if is_busy then
-                _is_stopped = true
-                _stream?.dispose()
+                _scope.cancel()
             fi
         si
 
@@ -112,12 +115,13 @@ namespace Agent is
             while requests < max_requests do
                 requests = requests + 1
 
-                let response = await _receive()
+                let received = await _scope.run(() => _receive())
 
-                if !response? then
+                if !received? \/ _scope.is_cancelled then
                     return TurnResult.STOPPED
                 fi
 
+                let response = received!
                 let calls = response.calls
 
                 if response.stop_reason == StopReason.REFUSED then
@@ -147,7 +151,7 @@ namespace Agent is
                     // A truncated response can have an incomplete tool call, so none of them run. Every tool call needs a result, though.
                     _conversation.add_results(await _run(calls, response.stop_reason == StopReason.TOOL_CALLS))
 
-                    if _is_stopped then
+                    if _scope.is_cancelled then
                         return TurnResult.STOPPED
                     elif _failures.values |> any(n => n >= MAX_TOOL_CALL_FAILURES) then
                         return TurnResult.FAILED("the model repeated a tool call that fails")
@@ -170,35 +174,20 @@ namespace Agent is
             return TurnResult.FAILED("this turn has made {max_requests} requests, which is the maximum")
         si
 
-        // Returns null if the user stopped it.
-        _receive() -> Future[RESPONSE?] is
+        _receive() -> Future[RESPONSE] is
             let stream = use await _model.send(REQUEST(_system_prompt, _tools, _conversation.messages, max_output_tokens))
 
-            _stream = stream
+            do
+                case await stream.next()
+                when t: ResponseEvent.TEXT then _display.write_text(t.text)
+                when t: ResponseEvent.THINKING then _display.write_thinking(t.text)
+                when e: ResponseEvent.END then
+                    input_tokens = e.response.usage.input_tokens
+                    usage = usage.plus(e.response.usage)
 
-            try
-                while !_is_stopped do
-                    let event = await stream.next()
-
-                    if _is_stopped then
-                        return null
-                    fi
-
-                    case event
-                    when t: ResponseEvent.TEXT then _display.write_text(t.text)
-                    when t: ResponseEvent.THINKING then _display.write_thinking(t.text)
-                    when e: ResponseEvent.END then
-                        input_tokens = e.response.usage.input_tokens
-                        usage = usage.plus(e.response.usage)
-
-                        return e.response
-                    esac
-                od
-
-                return null
-            finally
-                _stream = null
-            yrt
+                    return e.response
+                esac
+            od
         si
 
         _run(calls: TOOL_CALL[], is_whole: bool) -> Future[UserBlock[]] is
@@ -206,7 +195,7 @@ namespace Agent is
 
             for call in calls do
                 let result =
-                    if _is_stopped then
+                    if _scope.is_cancelled then
                         TOOL_RESULT("the user stopped this before it ran", true)
                     elif !is_whole then
                         TOOL_RESULT("this didn't run, because your reply was cut off. Make a smaller change", true)
@@ -247,10 +236,22 @@ namespace Agent is
                 return TOOL_RESULT("there isn't a tool called {name}. The tools are {_tools |> map(t => t.name) |> join(", ")}", true)
             fi
 
+            let is_cancellable = tool.is_cancellable
+
             try
-                return await tool.run_with_picture(arguments)
+                if !is_cancellable then
+                    return await tool.run_with_picture(arguments)
+                fi
+
+                return case await _scope.run(() => tool.run_with_picture(arguments))
+                when ok: Ghul.Result.OK[TOOL_RESULT, Concurrency.Cancelled] then
+                    // This has what a program wrote before it was stopped.
+                    if !_scope.is_cancelled then ok.value elif ok.value.text =~ "" then TOOL_RESULT(STOPPED, true) else TOOL_RESULT("{STOPPED}\n{ok.value.text}", true) fi
+                when cancelled: Ghul.Result.ERROR[TOOL_RESULT, Concurrency.Cancelled] then TOOL_RESULT(STOPPED, true)
+                esac
             catch e: ToolException
-                return TOOL_RESULT(e.message, true)
+                // A tool can also fail because it was cancelled.
+                return TOOL_RESULT(if is_cancellable /\ _scope.is_cancelled then STOPPED else e.message fi, true)
             yrt
         si
     si

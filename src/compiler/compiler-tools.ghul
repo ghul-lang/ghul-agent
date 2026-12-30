@@ -211,6 +211,7 @@ namespace Agent is
         _runner
 
         name: string => "run"
+        is_cancellable: bool => true
         description: string =>
             "Compiles the project, runs its program, and gives what it writes. Use it to see whether the program does what the user "
             "asked for. {_runner.restrictions}"
@@ -230,7 +231,7 @@ namespace Agent is
             let output = if result.standard_output =~ "" then "The program didn't write anything." else "The program wrote:\n{result.standard_output}" fi
             let error = if result.standard_error =~ "" then "" else "\nIt wrote to standard error:\n{result.standard_error}" fi
 
-            return "{output}{error}\n{end}"
+            return if result.is_stopped then "{output}{error}" else "{output}{error}\n{end}" fi
         si
     si
 si

@@ -187,6 +187,7 @@ namespace Agent is
         _earlier: SET[string]
 
         name: string => "evaluate"
+        is_cancellable: bool => true
         description: string =>
             "Compiles and runs a few lines of ghūl that can use everything in the project, and gives what they write and the value of the "
             "last line. The project's own program doesn't run. The project's files are included as they are now, so call the project's own "
@@ -262,7 +263,7 @@ namespace Agent is
 
         _result(ran: RUN_RESULT, png: ubyte[]?) -> TOOL_RESULT is
             let (output, value) = EVALUATION_SOURCE.split(ran.standard_output)
-            let is_whole = !ran.is_timed_out /\ ran.exit_code == 0
+            let is_whole = !ran.is_stopped /\ !ran.is_timed_out /\ ran.exit_code == 0
             let picture = if is_whole /\ png? then PICTURE.from_png(png) else null fi
             let parts = LIST[string]()
 
@@ -272,6 +273,10 @@ namespace Agent is
 
             if ran.standard_error !~ "" then
                 parts.add("It wrote to standard error:\n{ran.standard_error.trim_end('\n')}")
+            fi
+
+            if ran.is_stopped then
+                return TOOL_RESULT(parts |> join("\n"), false)
             fi
 
             if ran.is_timed_out then

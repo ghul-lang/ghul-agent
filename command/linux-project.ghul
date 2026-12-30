@@ -334,18 +334,43 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
             result!
         fi
 
+    // If the user stops the turn, this ends the program, and returns what it wrote until then.
     _run(command: Process.Command, input: string, timeout_ms: int) -> Future[Agent.RUN_RESULT] is
         let child = use _started(await Process.start(command))
-        let output = _collect(child.output)
-        let error = _collect(child.error)
-        let sent = _send(child, input)
-        let code = await child.wait(timeout_ms)
+        let result = Concurrency.Completer[Agent.RUN_RESULT]()
+        let is_stopped mut = false
 
-        // A child process can still be running, and hold the pipe open.
-        child.kill_tree()
-        await sent
+        // This starts outside the turn's scope, so it can still read the output when the turn is cancelled.
+        Concurrency.detach(() => _finish(child, input, timeout_ms, result))
 
-        return Agent.RUN_RESULT(await output, await error, code ?? -1, !code?)
+        try
+            await Concurrency.cancellable(result.task)
+        catch _: Concurrency.CancelledException
+            is_stopped = true
+            child.kill_tree()
+        yrt
+
+        let ran = await result.task
+
+        ran.is_stopped = is_stopped
+
+        return ran
+    si
+
+    _finish(child: Process.Child, input: string, timeout_ms: int, result: Concurrency.Completer[Agent.RUN_RESULT]) -> Future is
+        try
+            let output = _collect(child.output)
+            let error = _collect(child.error)
+            let sent = _send(child, input)
+            let code = await child.wait(timeout_ms)
+
+            // A child process can still be running, and hold the pipe open.
+            child.kill_tree()
+            await sent
+            result.set_result(Agent.RUN_RESULT(await output, await error, code ?? -1, !code?))
+        catch e: Ghul.Exception
+            result.set_exception(e)
+        yrt
     si
 
     _send(child: Process.Child, input: string) -> Future is
