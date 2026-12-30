@@ -58,7 +58,7 @@ run
 The agent doesn't ask before it changes a file. To put back everything that your last request changed, type `/undo`.
 If you or another program changed one of those files since then, the agent leaves that file as it is.
 
-Press Ctrl-C to stop a response, and type `/quit` to finish.
+Press Ctrl-C to stop a response or a program that is running, and type `/quit` to finish.
 
 To make one request without a conversation, put it at the end of the command:
 

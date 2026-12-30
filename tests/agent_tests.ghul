@@ -72,6 +72,74 @@ stopping_drops_the_response() is
     assert model.requests |> list() =~ [1, 1]
 si
 
+// Waits until it is cancelled, or until it is told to end.
+class WAITING_TOOL(cancellable: bool): Agent.Tool is
+    ends: Concurrency.Completer[string]
+    was_cancelled: bool
+
+    name: string => "wait"
+    description: string => ""
+    parameters: Agent.PARAMETER[] => []
+    is_cancellable: bool => cancellable
+
+    init(..) is ends = Concurrency.Completer[string]() si
+
+    run(arguments: Agent.ARGUMENTS) -> Concurrency.Future[string] is
+        try
+            return await Concurrency.cancellable(ends.task)
+        catch e: Concurrency.CancelledException
+            was_cancelled = true
+            throw e
+        yrt
+    si
+si
+
+@test()
+stopping_cancels_a_program_but_not_a_change() is
+    for cancellable in [true, false] do
+        let display = RECORDING_DISPLAY()
+        let model = SIMULATED_MODEL([called("t", "wait", "{{}}"), said("ok", StopReason.FINISHED)])
+        let tool = WAITING_TOOL(cancellable)
+        let agent = Agent.AGENT(model, [tool], "", display)
+        let turn = agent.run_turn("go")
+
+        agent.stop()
+
+        // This ends only a tool that isn't cancelled.
+        Concurrency.sleep(5).wait()
+        tool.ends.set_result("done")
+        assert reason_of(turn.result) =~ "stopped"
+        assert tool.was_cancelled == cancellable
+
+        assert display.results[0] =~ if cancellable then "the user stopped this while it was running" else "done" fi
+
+        // The conversation has a result for the call, so it can go on.
+        assert reason_of(agent.run_turn("again").result) =~ "finished"
+    od
+si
+
+@test()
+stopping_ends_a_wait_for_the_response() is
+    let model = SILENT_MODEL()
+    let agent = Agent.AGENT(model, [], "", RECORDING_DISPLAY())
+    let turn = agent.run_turn("go")
+
+    agent.stop()
+    assert reason_of(turn.result) =~ "stopped"
+    assert model.is_disposed
+si
+
+// A model whose response never comes.
+class SILENT_MODEL: Agent.Model, Agent.ResponseStream is
+    is_disposed: bool
+
+    init() is si
+
+    send(request: Agent.REQUEST) -> Concurrency.Future[Agent.ResponseStream] => Concurrency.Future.from_result[Agent.ResponseStream](self)
+    next() -> Concurrency.Future[Agent.ResponseEvent] => Concurrency.cancellable(Concurrency.Completer[Agent.ResponseEvent]().task)
+    dispose() is is_disposed = true si
+si
+
 @test()
 a_malformed_call_is_asked_for_again() is
     let test_project = use TEST_PROJECT()

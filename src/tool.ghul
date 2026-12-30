@@ -22,6 +22,10 @@ namespace Agent is
         /// Its arguments.
         parameters: PARAMETER[]
 
+        /// Whether a call of the tool is cancelled when the user stops the turn. If not, it finishes first, so a tool that changes
+        /// files doesn't leave a change half done.
+        is_cancellable: bool => false
+
         /// A tool call in one line, for the user.
         summarize(arguments: ARGUMENTS) -> string => arguments.summary(parameters)
 

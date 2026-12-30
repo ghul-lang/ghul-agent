@@ -11,6 +11,9 @@ namespace Agent is
         /// What to tell the model in place of the exit status, or null. A runner sets it if there isn't an exit status, for example
         /// because the program is still running.
         state: string? public
+
+        /// Whether it was terminated because the user stopped the turn. The model then only gets what it wrote.
+        is_stopped: bool public
     si
 
     /// Compiles the project and runs its program. The model decides what the program does, so it has to run in a

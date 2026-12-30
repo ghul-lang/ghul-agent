@@ -96,7 +96,7 @@ echo "ok - stops a response"
 start break-program repair-program done
 cat > "$directory/project/ghul-project.json" <<'END'
 { "name": "program", "kind": "program", "targets": ["native"], "sources": ["src/*.ghul"],
-  "dependencies": { "ghul-runtime": { "version": ">=64.7.0" } } }
+  "dependencies": { "ghul-runtime": { "version": ">=65.0.0" } } }
 END
 cat > "$directory/project/src/main.ghul" <<'END'
 use default
@@ -134,13 +134,13 @@ start evaluate-code evaluate-again done
 mkdir "$directory/project/library"
 cat > "$directory/project/library/ghul-project.json" <<'END'
 { "name": "shapes", "kind": "library", "targets": ["native"], "sources": ["*.ghul"],
-  "dependencies": { "ghul-runtime": { "version": ">=64.7.0" } } }
+  "dependencies": { "ghul-runtime": { "version": ">=65.0.0" } } }
 END
 printf 'namespace Shapes is\n    square(n: int) -> int => n * n\nsi\n' > "$directory/project/library/shapes.ghul"
 cat > "$directory/project/ghul-project.json" <<'END'
 { "name": "program", "kind": "program", "targets": ["native"], "sources": ["src/*.ghul"],
   "post-build": [["touch", "ran-post-build"]],
-  "dependencies": { "ghul-runtime": { "version": ">=64.7.0" }, "shapes": { "path": "library" } } }
+  "dependencies": { "ghul-runtime": { "version": ">=65.0.0" }, "shapes": { "path": "library" } } }
 END
 cat > "$directory/project/src/main.ghul" <<'END'
 use default
@@ -182,6 +182,27 @@ else
     [ ! -e "$directory/project/ran-post-build" ] || fail "it ran the project's commands"
     wait "$service_id"
     echo "ok - evaluates code"
+
+    # A program that is stopped still gives what it wrote until then.
+    start evaluate-long done
+    mkfifo "$directory/typed"
+    "$agent" --project "$directory/project" --address "$address" < "$directory/typed" > "$directory/out" 2>&1 &
+    agent_id=$!
+    exec 7> "$directory/typed"
+    echo "Try it" >&7
+    started() { compgen -G "${TMPDIR:-/tmp}/ghul-agent-*/started" > /dev/null; }
+    for _ in $(seq 400); do started && break; sleep 0.05; done
+    started || fail "the code didn't start"
+    kill -INT "$agent_id"
+    for _ in $(seq 100); do grep -q "stopped" "$directory/out" && break; sleep 0.05; done
+    has out "stopped"
+    echo "Go on" >&7
+    exec 7>&-
+    wait "$agent_id" || true
+    has request-2 'the user stopped this while it was running\nThe code wrote:\nbefore'
+    if grep -q "Its exit status is" "$directory/request-2"; then fail "it gives the exit status of a program that was stopped"; fi
+    wait "$service_id"
+    echo "ok - stops a program"
 fi
 
 status=0
