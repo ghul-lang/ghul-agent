@@ -73,6 +73,14 @@ if grep -q "a-key" "$directory/out"; then fail "it shows the key"; fi
 wait "$service_id"
 echo "ok - shows why the service refused"
 
+start busy done
+run "Hello"
+[ "$status" = 0 ] || fail "a busy service gave $status"
+has out "The model's service is busy. Trying again in 1 second"
+has request-2 '"text":"Hello"'
+wait "$service_id"
+echo "ok - tries again if the service is busy"
+
 run "Hello"
 [ "$status" = 1 ] || fail "no service gave $status"
 has out "the model can't be reached"

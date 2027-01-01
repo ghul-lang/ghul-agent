@@ -197,6 +197,8 @@ entry(args: string[]) -> Concurrency.Future[int] is
         model.effort = options.effort
         model.caches_prompt = options.caches_prompt
         model.accepts_images = options.accepts_images
+        model.on_busy = (seconds: int) =>
+            terminal.write_line(Agent.TERMINAL_DISPLAY.GRAY, "The model's service is busy. Trying again in {seconds} second{if seconds == 1 then "" else "s" fi}")
         Concurrency.detach(stop_on_interrupt(agent))
 
         if let request = options.request then

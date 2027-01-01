@@ -37,6 +37,9 @@ class HTTP_RESPONSE(response: Net.Http.IncomingResponse): Agent.TransportRespons
 
     status: int => _response.status
 
+    // The header can also have a date, but the services of models send seconds.
+    retry_after: int? => if let value = _response.headers["Retry-After"] then parse[int](value.trim()) else null fi
+
     read() -> Future[Result[ubyte[]?, IO.Error]] => _response.read()
 
     dispose() => _response.dispose()

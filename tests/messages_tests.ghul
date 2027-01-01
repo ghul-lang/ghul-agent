@@ -7,11 +7,13 @@ class TEST_AGENT(test_project: TEST_PROJECT, responses: (status: int, text: stri
     transport: SIMULATED_TRANSPORT
     display: RECORDING_DISPLAY
     agent: Agent.AGENT
+    model: Agent.MESSAGES_MODEL
 
     init(..) is
         transport = SIMULATED_TRANSPORT(responses, size)
         display = RECORDING_DISPLAY()
-        agent = Agent.AGENT(Agent.MESSAGES_MODEL(transport, "a-model"), Agent.FileTools.all(Agent.TEXT_FILES(test_project.files, display)), "be brief", display)
+        model = Agent.MESSAGES_MODEL(transport, "a-model")
+        agent = Agent.AGENT(model, Agent.FileTools.all(Agent.TEXT_FILES(test_project.files, display)), "be brief", display)
     si
 
     run_turn(text: string) -> TurnResult => agent.run_turn(text).result
@@ -147,6 +149,43 @@ a_response_that_was_cut_off_does_not_run() is
     assert reason_of(trial.run_turn("go")).contains("truncated")
 si
 
+busy(status: int) -> (status: int, text: string) =>
+    (
+        status = status,
+        text = "{{\"error\":{{\"message\":\"Provider returned error\"}},\"metadata\":{{\"raw\":\"limited for now\"}}}}"
+    )
+
+@test()
+waits_for_a_busy_service() is
+    let test_project = use TEST_PROJECT()
+    let trial = TEST_AGENT(test_project, [busy(429), busy(503), busy(529), done()], 20)
+    let waits = LIST[int]()
+
+    trial.model.on_busy = (seconds: int) => waits.add(seconds)
+
+    assert reason_of(trial.run_turn("1")) =~ "finished"
+    assert waits |> join() =~ "0, 0, 0"
+    assert trial.transport.requests.count == 4
+si
+
+@test()
+gives_up_if_a_service_stays_busy() is
+    let test_project = use TEST_PROJECT()
+    let trial = TEST_AGENT(test_project, [busy(429), busy(429), busy(429), busy(429), busy(429), busy(429), done()], 20)
+
+    assert reason_of(trial.run_turn("1")) =~
+        "the model's service is still busy after 5 attempts. Try again later. It reports: limited for now"
+
+    trial.transport.retry_after = 3000
+    assert reason_of(trial.run_turn("2")) =~
+        "the model's service is busy, and asks you to wait 50 minutes. It reports: limited for now"
+    assert trial.transport.requests.count == 6
+
+    trial.transport.retry_after = null
+    trial.transport.replace([(status = 503, text = "{{\"metadata\":{{\"retry_after_seconds\":61}}}}")])
+    assert reason_of(trial.run_turn("3")) =~ "the model's service is busy, and asks you to wait 61 seconds. It reports: status 503"
+si
+
 @test()
 a_failure_leaves_a_conversation_that_can_go_on() is
     let test_project = use TEST_PROJECT()
@@ -155,7 +194,7 @@ a_failure_leaves_a_conversation_that_can_go_on() is
             test_project,
             [
                 ok(STREAM_BUILDER().say("half").truncated),
-                (status = 529, text = "{{\"type\":\"error\",\"error\":{{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}}}"),
+                (status = 500, text = "{{\"type\":\"error\",\"error\":{{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}}}"),
                 (status = 502, text = "<html>"),
                 ok("{STREAM_BUILDER().truncated}data: {{\"type\":\"error\",\"error\":{{\"message\":\"broke\"}}}}\n\n"),
                 ok("data: nonsense\n\n"),

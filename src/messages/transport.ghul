@@ -15,6 +15,9 @@ namespace Agent is
         /// The HTTP status, which is 200 if the service accepted the request.
         status: int
 
+        /// How many seconds the service asks to wait before the next request, from its header `Retry-After`, or null if it doesn't say.
+        retry_after: int? => null
+
         /// The next bytes, split anywhere, or null at the end. A call that waits when the response is disposed returns an error.
         read() -> Future[Result[ubyte[]?, IO.Error]]
     si
