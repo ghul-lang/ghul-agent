@@ -49,8 +49,10 @@ fi
 
 allowed "writes in its own directory" -- /bin/sh -c "echo a > '$directory/own/a' && cat '$directory/own/a' && mv '$directory/own/a' '$directory/own/b' && rm '$directory/own/b'"
 allowed "reads what it can read" -- /bin/sh -c "cat '$directory/shown/open' && ls -a '$directory/shown'"
+allowed "reads its own memory map" --read=/proc/self/maps -- /bin/cat /proc/self/maps
 allowed "starts another program" -- /bin/sh -c "ls / > /dev/null || true; true"
 
+denied "the memory map of another process" --read=/proc/self/maps -- /bin/cat /proc/$$/maps
 denied "a file outside" -- /bin/cat "$directory/other/secret"
 denied "a file outside through .." -- /bin/cat "$directory/own/../other/secret"
 denied "a file outside through a symbolic link" -- /bin/cat "$directory/shown/link"

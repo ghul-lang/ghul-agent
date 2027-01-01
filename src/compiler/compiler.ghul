@@ -138,31 +138,60 @@ namespace Agent is
             let query = member_name.to_lower()
             let response = await _ask(request)
             let result = LIST[DECLARATION]()
+            let owner_paths = SET[string]()
 
             for file in ANALYSIS_MESSAGES.items(response, "files") do
                 let path = ANALYSIS_MESSAGES.text(file, "path") ?? ""
 
-                for item in ANALYSIS_MESSAGES.items(file, "symbols") do
-                    let text = ANALYSIS_MESSAGES.text(item, "search_description") ?? ""
+                result.add_range(_named(file, path, owner_name, query))
 
-                    if text.to_lower().contains(query) then
-                        let owner = ANALYSIS_MESSAGES.text(item, "qualifier") ?? ""
-                        let found = DECLARATION(text, owner, _line(path, ANALYSIS_MESSAGES.number(item, "name_line")))
-
-                        // The owner can be a namespace too, as in `Text.StringBuilder`.
-                        if found.name.to_lower().contains(query) /\
-                            (owner_name =~ "" \/ found.owner_name.to_lower() =~ owner_name)
-                        then
-                            result.add(found)
-                        fi
-                    fi
-                od
+                if owner_name !~ "" /\ _named(file, path, "", owner_name) |> any(d => d.name.to_lower() =~ owner_name) then
+                    owner_paths.add(path)
+                fi
             od
+
+            // The compiler only gives the members of an enum for a request that names the file.
+            if result.count == 0 then
+                for path in owner_paths do
+                    Json.set(request, "path", Json.of(path))
+
+                    for file in ANALYSIS_MESSAGES.items(await _ask(request), "files") do
+                        result.add_range(_named(file, path, owner_name, query))
+                    od
+                od
+            fi
 
             let rank = (d: DECLARATION) =>
                 (if d.name =~ member_name then 0 elif d.name.to_lower() =~ query then 1 else 2 fi) * 2 + (if d.location.path =~ "" then 1 else 0 fi)
 
             return result |> sort((a, b) => rank(a) - rank(b)) |> list()
+        si
+
+        // What a file of the compiler's response has with this text in its name.
+        //
+        // - owner_name: the type or namespace that it has to be in, or an empty string
+        // - query: the text, in lower case
+        _named(file: Value, path: string, owner_name: string, query: string) -> DECLARATION[] is
+            let result = LIST[DECLARATION]()
+
+            for item in ANALYSIS_MESSAGES.items(file, "symbols") do
+                let text = ANALYSIS_MESSAGES.text(item, "search_description") ?? ""
+
+                if text.to_lower().contains(query) then
+                    let found = DECLARATION(
+                        text,
+                        ANALYSIS_MESSAGES.text(item, "qualifier") ?? "",
+                        _line(path, ANALYSIS_MESSAGES.number(item, "name_line"))
+                    )
+
+                    // The owner can be a namespace too, as in `Text.StringBuilder`.
+                    if found.name.to_lower().contains(query) /\ (owner_name =~ "" \/ found.owner_name.to_lower() =~ owner_name) then
+                        result.add(found)
+                    fi
+                fi
+            od
+
+            return result
         si
 
         /// The declaration of a symbol, and its doc comment if it has one.
