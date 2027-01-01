@@ -192,7 +192,9 @@ a_request_has_what_the_format_needs() is
     assert Json.write(Json.get(request, "messages")!) =~ "[{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"go\"}}]}}]"
     assert Json.write(Json.as_array(Json.get(request, "tools")!)![0]).ends_with(
         "\"input_schema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\",\"description\":"
-        "\"The folder. If you leave it out, it's the project's folder.\"}}}},\"required\":[]}}}}")
+        "\"The folder. If you leave it out, it's the project's folder.\"}},\"files\":{{\"type\":\"string\",\"description\":"
+        "\"Finds files by name in the folder and in the folders below it, such as `*.ghul` or `clock*`.\"}}}},\"required\":[]}}}}")
+    assert Json.write(Agent.PARAMETER.schema([Agent.PARAMETER.optional_boolean("all", "All.")])).contains("\"all\":{{\"type\":\"boolean\"")
 si
 
 // A conversation can have responses that another implementation of `Model` made.

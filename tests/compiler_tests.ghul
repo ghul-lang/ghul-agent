@@ -417,6 +417,10 @@ gives_positions_in_the_evaluated_code() is
     assert at("use one\nuse two\n\nthree", "use two", 5) =~ "code:2,5: error: a: b"
     assert at("use one\nuse two\n\nthree", "three", 5) =~ "code:4,1: error: a: b"
 
+    let imports = Agent.EVALUATION_SOURCE("use one\ntwo", "\"a\"", ["A.b", "C"])
+    assert imports.text.starts_with("use default; use A.b; use C; use one\n")
+    assert imports.reported("/x/evaluate.ghul: 1,34..1,37: error: a: b", "/x/evaluate.ghul") =~ "code:1,5: error: a: b"
+
     let source = Agent.EVALUATION_SOURCE("one", "\"a\"")
     assert source.reported("src/a.ghul: 1,1..1,2: error: c\n!!! failed !!!", "/x/evaluate.ghul") =~ "src/a.ghul: 1,1..1,2: error: c"
 si

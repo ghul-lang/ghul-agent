@@ -43,6 +43,94 @@ namespace Agent is
             if directory =~ "." \/ directory =~ "" then name else "{directory.trim_end('/')}/{name}" fi
     si
 
+    // The files in a folder and in the folders below it.
+    //
+    // - pattern: the names of the files to include, or "" for all of them
+    class _FILE_TREE(sources: TEXT_FILES, directory: string, pattern: string) is
+        // Directories for build output.
+        _BUILD_DIRECTORIES: string[] static => ["out", "bin", "obj", "node_modules"]
+
+        _sources
+        _directory: string
+        _pattern: string
+
+        init(..) is
+            // Some models write a path, as for a shell.
+            let name = if pattern.starts_with("**/") then pattern.substring(3) else pattern fi
+
+            if name.contains('/') then
+                throw ToolException("files is the name of a file, without a folder. Put the folder in path")
+            fi
+
+            _directory = directory
+            _pattern = name
+        si
+
+        // Their paths. A folder that can't be read is left out.
+        paths: string{} => _paths()
+
+        _paths() -> string{} is
+            let directories = LIST[string]([_directory])
+            let next mut = 0
+
+            while next < directories.count do
+                let current = directories[next]
+
+                next = next + 1
+
+                for entry in _entries(current) do
+                    let path = _Lines.join(current, entry.name)
+
+                    if entry.is_directory then
+                        if !(_BUILD_DIRECTORIES |> any(n => n =~ entry.name)) then
+                            directories.add(path)
+                        fi
+                    elif includes(entry.name) then
+                        yield path
+                    fi
+                od
+            od
+        si
+
+        includes(name: string) -> bool => _pattern =~ "" \/ _matches(name, _pattern)
+
+        // `*` is any text, and `?` is one character.
+        _matches(name: string, pattern: string) -> bool static is
+            let n mut = 0
+            let p mut = 0
+            let star mut = -1
+            let after_star mut = 0
+
+            while n < name.length do
+                if p < pattern.length /\ pattern[p] == '*' then
+                    star = p
+                    after_star = n
+                    p = p + 1
+                elif p < pattern.length /\ (pattern[p] == '?' \/ pattern[p] == name[n]) then
+                    n = n + 1
+                    p = p + 1
+                elif star >= 0 then
+                    // The last `*` takes one more character.
+                    after_star = after_star + 1
+                    n = after_star
+                    p = star + 1
+                else
+                    return false
+                fi
+            od
+
+            return pattern.substring(p) |> all(c => c == '*')
+        si
+
+        _entries(directory: string) -> DIRECTORY_ENTRY[] is
+            try
+                return _sources.list(directory)
+            catch e: ToolException
+                return []
+            yrt
+        si
+    si
+
     class LIST_FILES(sources: TEXT_FILES): Tool is
         MAX_ENTRIES: int static => 200
 
@@ -50,11 +138,21 @@ namespace Agent is
 
         name: string => "list_files"
         description: string => "Lists what is in one folder of the project. The name of a folder ends with a slash."
-        parameters: PARAMETER[] => [PARAMETER.optional_path("path", "The folder. If you leave it out, it's the project's folder.")]
+        parameters: PARAMETER[] => [
+            PARAMETER.optional_path("path", "The folder. If you leave it out, it's the project's folder."),
+            PARAMETER.optional_text("files", "Finds files by name in the folder and in the folders below it, such as `*.ghul` or `clock*`.")
+        ]
 
         run(arguments: ARGUMENTS) -> Future[string] is
-            let path = arguments.optional_text("path") ?? "."
-            let entries = _sources.list(if path =~ "" then "." else path fi)
+            let given = arguments.optional_text("path") ?? "."
+            let path = if given =~ "" then "." else given fi
+            let pattern = arguments.optional_text("files") ?? ""
+            let entries = _sources.list(path)
+
+            if pattern !~ "" then
+                return Future.from_result(_found(_FILE_TREE(_sources, path, pattern)))
+            fi
+
             let names = entries |> take(MAX_ENTRIES) |> map(e => if e.is_directory then "{e.name}/" else e.name fi) |> join("\n")
 
             return Future.from_result(
@@ -65,6 +163,20 @@ namespace Agent is
                 else
                     names
                 fi)
+        si
+
+        _found(tree: _FILE_TREE) -> string is
+            let paths = tree.paths |> take(MAX_ENTRIES + 1) |> LIST()
+            let text = paths |> take(MAX_ENTRIES) |> join("\n")
+
+            return
+                if paths.count == 0 then
+                    "no file has that name"
+                elif paths.count > MAX_ENTRIES then
+                    "{text}\n(cut: there are more than {MAX_ENTRIES}. Look in a smaller folder)"
+                else
+                    text
+                fi
         si
     si
 
@@ -138,9 +250,6 @@ namespace Agent is
         MAX_FILES: int static => 2_000
         MAX_LINE_LENGTH: int static => 200
 
-        // Directories for build output.
-        _BUILD_DIRECTORIES: string[] static => ["out", "bin", "obj", "node_modules"]
-
         _sources
 
         name: string => "search"
@@ -149,7 +258,8 @@ namespace Agent is
             "The text is plain, not a pattern, and upper and lower case are different."
         parameters: PARAMETER[] => [
             PARAMETER.text("text", "What to find. It's part of one line."),
-            PARAMETER.optional_path("path", "A folder or a file. If you leave it out, it's the project's folder.")
+            PARAMETER.optional_path("path", "A folder or a file. If you leave it out, it's the project's folder."),
+            PARAMETER.optional_text("files", "Searches only the files with this name, such as `*.ghul`.")
         ]
 
         run(arguments: ARGUMENTS) -> Future[string] is
@@ -160,51 +270,37 @@ namespace Agent is
             fi
 
             let given = arguments.optional_text("path") ?? "."
-            let directories = LIST[string]([if given =~ "" then "." else given fi])
+            let path = if given =~ "" then "." else given fi
+            let tree = _FILE_TREE(_sources, path, arguments.optional_text("files") ?? "")
             let found = LIST[string]()
-            let next mut = 0
             let files mut = 0
 
             // A directory that isn't there is a mistake, but one that can't be read further down is left out.
             try
-                _sources.list(directories[0])
+                _sources.list(path)
             catch e: ToolException
-                if !_can_read(directories[0]) then
+                if !_can_read(path) then
                     throw e
                 fi
 
-                let is_all = _search(directories[0], text, found)
+                let is_all = _search(path, text, found)
 
                 return Future.from_result(_result(found, if is_all then null else "there are more than {MAX_MATCHES}. Search for a longer text" fi))
             yrt
 
-            while next < directories.count do
-                let directory = directories[next]
+            for file in tree.paths do
+                files = files + 1
 
-                next = next + 1
+                if files > MAX_FILES then
+                    return Future.from_result(_result(found, "only the first {MAX_FILES} files were searched. Search a smaller folder"))
+                fi
 
-                for entry in _entries(directory) do
-                    let path = _Lines.join(directory, entry.name)
-
-                    if entry.is_directory then
-                        if !(_BUILD_DIRECTORIES |> any(n => n =~ entry.name)) then
-                            directories.add(path)
-                        fi
-                    else
-                        files = files + 1
-
-                        if files > MAX_FILES then
-                            return Future.from_result(_result(found, "only the first {MAX_FILES} files were searched. Search a smaller folder"))
-                        fi
-
-                        if !_search(path, text, found) then
-                            return Future.from_result(_result(found, "there are more than {MAX_MATCHES}. Search a smaller folder"))
-                        fi
-                    fi
-                od
+                if !_search(file, text, found) then
+                    return Future.from_result(_result(found, "there are more than {MAX_MATCHES}. Search a smaller folder"))
+                fi
             od
 
-            return Future.from_result(_result(found, null))
+            return Future.from_result(if files == 0 then "there isn't a file to search" else _result(found, null) fi)
         si
 
         _can_read(path: string) -> bool is
@@ -213,14 +309,6 @@ namespace Agent is
                 return true
             catch e: ToolException
                 return false
-            yrt
-        si
-
-        _entries(directory: string) -> DIRECTORY_ENTRY[] is
-            try
-                return _sources.list(directory)
-            catch e: ToolException
-                return []
             yrt
         si
 
@@ -272,12 +360,13 @@ namespace Agent is
         name: string => "edit_file"
         description: string =>
             "Replaces some text in a file. The old text has to be exactly as it is in the file, with its spaces and line ends but "
-            "without line numbers, and has to be in the file only once. If it isn't, add the lines around it. "
+            "without line numbers, and has to be in the file only once. If it isn't, add the lines around it, or use `replace_all`. "
             "Change as little as you can."
         parameters: PARAMETER[] => [
             PARAMETER.path("path", "The file."),
             PARAMETER.text("old_text", "The text to replace. It can only be empty if the file is."),
-            PARAMETER.text("new_text", "What to put there. If it's empty, the old text is deleted.")
+            PARAMETER.text("new_text", "What to put there. If it's empty, the old text is deleted."),
+            PARAMETER.optional_boolean("replace_all", "Whether to replace the old text in every place, for example to rename something in this file.")
         ]
 
         // The change itself is shown too.
@@ -311,6 +400,10 @@ namespace Agent is
 
             let others = _others(content, old, at)
 
+            if arguments.boolean("replace_all") /\ others.count > 0 then
+                return await _replace_all(path, content, old, new_text)
+            fi
+
             if others.count > 0 then
                 let lines = [at] ++ others |> map(i => _line_at(content, i)) |> LIST()
                 let shown = lines |> take(MAX_MATCHES) |> join(", ")
@@ -329,6 +422,28 @@ namespace Agent is
             let count = new_text.split('\n').count
 
             return "done. The file now has:\n{_Lines.numbered(_Lines.of(result), first - 2, count + 4)}{await CHECK.report_after_change(path, false, _compiler)}"
+        si
+
+        _replace_all(path: string, content: string, old: string, new_text: string) -> Future[string] is
+            let result = content.replace(old, new_text)
+            let places = LIST[int]()
+            let at mut = content.index_of(old)
+
+            while at >= 0 do
+                places.add(at)
+                at = content.index_of(old, at + old.length)
+            od
+
+            _sources.write(path, result)
+
+            // The line numbers are those of the new text.
+            let more_lines = new_text.split('\n').count - old.split('\n').count
+            let lines = places |> index() |> map(p => _line_at(content, p.value) + p.index * more_lines) |> LIST()
+            let shown = lines |> take(MAX_MATCHES) |> join(", ")
+
+            return
+                "done. This replaced it {places.count} times, at lines {shown}{if lines.count > MAX_MATCHES then " and more" else "" fi}"
+                "{await CHECK.report_after_change(path, false, _compiler)}"
         si
 
         _line_at(content: string, index: int) -> int => (content.substring(0, index) |> count(c => c == '\n')) + 1
