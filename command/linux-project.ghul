@@ -17,6 +17,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
     // Their timeouts, in milliseconds.
     BUILD_TIMEOUT_MS: int static => 180_000
     RUN_TIMEOUT_MS: int static => 10_000
+    TEST_TIMEOUT_MS: int static => 60_000
 
     // The program's memory limit, in bytes.
     MEMORY_LIMIT: long static => 256_000_000L
@@ -158,7 +159,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
     run(arguments: string[], input: string) -> Future[Agent.RUN_RESULT] is
         let (directory, name) = _program
 
-        return await _run_program(directory, name, arguments, input, [])
+        return await _run_program(directory, name, arguments, input, [], RUN_TIMEOUT_MS)
     si
 
     run_in_window(arguments: string[], input: string, steps: Agent.WINDOW_STEPS) -> Future[Agent.WINDOW_RUN] is
@@ -172,7 +173,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
 
         IO.File.write_all_text(path, steps.steps)
 
-        let result = await _run_program(directory, name, arguments, input, [SANDBOX.environment_variable("GHUL_GUI_STEPS", path)])
+        let result = await _run_program(directory, name, arguments, input, [SANDBOX.environment_variable("GHUL_GUI_STEPS", path)], RUN_TIMEOUT_MS)
         let report = _read_result("{file}.report")
 
         let pictures = LIST[ubyte[]?]()
@@ -188,6 +189,55 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
                 pictures)
     si
 
+    has_tests: bool => _test_project?
+
+    test() -> Future[Agent.RUN_RESULT] is
+        let project = _test_project
+
+        if !project? then
+            throw ToolException("the project doesn't have tests")
+        fi
+
+        let (folder, name) = project
+        let directory = IO.Path.combine(_files.project, folder)
+        let output = "{directory}/out"
+
+        IO.Directory.create_directory(output)
+
+        // This compiles the tests, and only lists them. They run below in the sandbox that the program gets, without the compiler's files.
+        let listed = await _run(_ghul(["test", "--target", "native", "--", "--list"], [SANDBOX.write(output)]).in_directory(directory), "", BUILD_TIMEOUT_MS)
+
+        if listed.is_stopped then
+            return listed
+        elif listed.is_timed_out then
+            throw ToolException("the compiler took too long")
+        elif listed.exit_code != 0 then
+            throw ToolException("the tests didn't run:\n{"{listed.standard_output}{listed.standard_error}".trim()}")
+        fi
+
+        return await _run_program("{output}/native", "{name}-tests", ["--format", "text"], "", [], TEST_TIMEOUT_MS)
+    si
+
+    // The folder of the project that has the tests, relative to this one, and its name. It is this project or the one in the folder `tests`.
+    _test_project: (folder: string, name: string)? is
+        for folder in [".", "tests"] do
+            let manifest = IO.Path.combine(folder, MANIFEST)
+
+            try
+                let project = Json.parse(_read(manifest))
+                let name = Json.as_string(Json.get(project, "name") ?? Json.of("")) ?? ""
+
+                if Json.get(project, "test")? /\ name !~ "" /\ !name.contains('/') then
+                    return (folder, name)
+                fi
+            catch e: Ghul.Exception
+                // It doesn't have a manifest that can be read.
+            yrt
+        od
+
+        return null
+    si
+
     // The directory and the name of the project's program.
     _program: (directory: string, name: string) is
         let name = Json.as_string(Json.get(Json.parse(_read(MANIFEST)), "name") ?? Json.of("")) ?? ""
@@ -200,10 +250,10 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
         return (directory, name)
     si
 
-    _run_program(directory: string, name: string, arguments: string[], input: string, more: string[]) -> Future[Agent.RUN_RESULT] is
+    _run_program(directory: string, name: string, arguments: string[], input: string, more: string[], timeout_ms: int) -> Future[Agent.RUN_RESULT] is
         let rules = [SANDBOX.read(directory), SANDBOX.memory(MEMORY_LIMIT), SANDBOX.SINGLE_PROCESS_GROUP, SANDBOX.environment_variable("HOME", _temporary_directory)] ++ more |> list()
 
-        return await _run(_sandboxed("{directory}/{name}", arguments, rules), input, RUN_TIMEOUT_MS)
+        return await _run(_sandboxed("{directory}/{name}", arguments, rules), input, timeout_ms)
     si
 
     evaluate(code: string) -> Future[Agent.Evaluation] is
@@ -248,7 +298,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
             throw ToolException("the compiler didn't make a program")
         fi
 
-        let result = await _run_program(program, EVALUATION_MANIFEST.PROGRAM, [], "", [])
+        let result = await _run_program(program, EVALUATION_MANIFEST.PROGRAM, [], "", [], RUN_TIMEOUT_MS)
 
         return Agent.Evaluation.RAN(result, _read_result(picture))
     si

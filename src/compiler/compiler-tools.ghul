@@ -294,4 +294,33 @@ namespace Agent is
             return if result.is_stopped then "{output}{error}" else "{output}{error}\n{end}" fi
         si
     si
+
+    /// Runs the project's tests.
+    ///
+    /// - runner: how
+    class TEST_PROJECT(runner: Runner): Tool is
+        _runner
+
+        name: string => "test"
+        is_cancellable: bool => true
+        description: string =>
+            "Compiles the project's tests, runs them, and gives the ones that failed. A test is a function marked `@test()`, in the files that "
+            "the section `test` of ghul-project.json or tests/ghul-project.json names."
+        parameters: PARAMETER[] => []
+
+        run(arguments: ARGUMENTS) -> Future[string] is
+            let result = await _runner.test()
+            let report = "{result.standard_output}{result.standard_error}".trim()
+            let output = if report =~ "" then "The tests didn't write anything." else report fi
+
+            return
+                if result.is_stopped \/ result.exit_code == 0 /\ !result.is_timed_out then
+                    output
+                elif result.is_timed_out then
+                    "{output}\nThe tests were terminated, because they took too long."
+                else
+                    "{output}\nTheir exit status is {result.exit_code}."
+                fi
+        si
+    si
 si

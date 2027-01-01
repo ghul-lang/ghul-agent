@@ -183,6 +183,60 @@ else
     wait "$service_id"
     echo "ok - evaluates code"
 
+    start run-tests done
+    mkdir "$directory/project/tests"
+    cat > "$directory/project/ghul-project.json" <<'END'
+{ "name": "program", "kind": "program", "targets": ["native"], "sources": ["src/*.ghul"],
+  "dependencies": { "ghul-runtime": { "version": ">=65.0.0" } },
+  "test": { "sources": ["tests/*.ghul"],
+    "dependencies": { "ghul-testing": { "git": "https://github.com/ghul-lang/ghul-testing", "version": ">=0.7.0" } } } }
+END
+    cat > "$directory/project/src/main.ghul" <<'END'
+use default
+
+entry() is
+    write_line("the program ran")
+si
+
+double(n: int) -> int => n * 2
+END
+    cat > "$directory/project/tests/double_tests.ghul" <<'END'
+use default
+
+@test()
+doubles() is
+    assert double(2) == 4
+si
+
+@test()
+is_wrong() is
+    assert double(2) == 5
+si
+
+@test()
+is_in_the_sandbox() is
+    let is_refused mut = false
+
+    try
+        IO.File.read_all_text("../service")
+    catch e: Ghul.UnauthorizedAccessException
+        is_refused = true
+    yrt
+
+    assert is_refused
+si
+END
+    # This fetches ghul-testing. A test fails, as it should.
+    (cd "$directory/project" && ghul test > /dev/null 2>&1) || true
+    run "Test it"
+    [ "$status" = 0 ] || fail "testing gave $status"
+    has request-2 "is_wrong failed"
+    has request-2 "2 passed, 1 failed"
+    has request-2 "Their exit status is 1."
+    if grep -q "the program ran" "$directory/request-2"; then fail "it ran the project's program"; fi
+    wait "$service_id"
+    echo "ok - runs the project's tests"
+
     # An error in the project's own code has the path that the model knows.
     start evaluate-code done
     cat > "$directory/project/ghul-project.json" <<'END'
