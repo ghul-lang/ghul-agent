@@ -50,6 +50,21 @@ namespace Agent is
     /// - is_integer: whether it's an integer. If not, it's a string
     /// - is_required: whether the model has to give it
     class PARAMETER(name: string public, description: string public, is_integer: bool public, is_required: bool public) is
+        /// Whether it's the path of a file or a folder, which is always on one line.
+        is_path: bool public
+
+        /// A required path.
+        path(name: string, description: string) -> PARAMETER static => _path(text(name, description))
+
+        /// An optional path.
+        optional_path(name: string, description: string) -> PARAMETER static => _path(optional_text(name, description))
+
+        _path(parameter: PARAMETER) -> PARAMETER static is
+            parameter.is_path = true
+
+            return parameter
+        si
+
         /// A required string.
         text(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, false, true)
 
@@ -96,6 +111,35 @@ namespace Agent is
         /// The arguments as one line, for the user, in the order of the parameters. Long ones are truncated.
         summary(parameters: PARAMETER[]) -> string =>
             parameters |> map(p => Json.get(_values, p.name)) |> filter(v => v?) |> map(v => _shown(Json.as_string(v!) ?? Json.write(v!))) |> join(" ")
+
+        /// Whether an argument has the start of another one in it, such as `a.txt">\nold_text">\nfirst`. Some models write a tool call
+        /// like that now and then. The service can't parse it correctly, but it's still valid JSON.
+        ///
+        /// - parameters: the tool's parameters
+        has_merged_arguments(parameters: PARAMETER[]) -> bool is
+            for p in parameters do
+                if let value = Json.get(_values, p.name), text = Json.as_string(value) then
+                    if p.is_path /\ (text |> any(c => c < ' ') \/ parameters |> any(other => text.contains("\" {other.name}="))) then
+                        return true
+                    fi
+
+                    if parameters |> any(other => text.contains("\">\n{other.name}\">") \/ text.contains("<arg_key>{other.name}</arg_key>")) then
+                        return true
+                    fi
+                fi
+            od
+
+            return false
+        si
+
+        /// The names of the arguments that aren't parameters of the tool.
+        ///
+        /// - parameters: the tool's parameters
+        unknown(parameters: PARAMETER[]) -> string[] is
+            let members = Json.as_object(_values)
+
+            return if members? then members |> map(v => v.key) |> filter(n => !(parameters |> any(p => p.name =~ n))) |> list() else [] fi
+        si
 
         _shown(text: string) -> string is
             let line = text.replace("\n", "\\n")

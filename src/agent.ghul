@@ -25,7 +25,7 @@ namespace Agent is
         // How often the same tool call can fail in one turn.
         MAX_TOOL_CALL_FAILURES: int static => 3
 
-        // How often the agent retries in one turn after a response that it has to drop.
+        // How often the agent retries in a row after a response that it has to drop.
         MAX_RETRIES: int static => 3
 
         // The result of a tool call that `stop` cancelled.
@@ -67,7 +67,7 @@ namespace Agent is
             _failures = MAP[(tool: string, arguments: string), int]()
             usage = USAGE(0L, 0L, 0L, 0L)
             max_output_tokens = 16_000
-            max_requests = 25
+            max_requests = 100
         si
 
         /// Tells the model something with the next request, such as that you changed a file.
@@ -128,7 +128,11 @@ namespace Agent is
                     return TurnResult.FAILED("the model refused the request")
                 fi
 
-                let is_dropped = response.stop_reason == StopReason.MALFORMED_TOOL_CALL \/ response.stop_reason == StopReason.SCHEMA_ENFORCEMENT_FAILED
+                // If this goes on, the calls run, and the tool says what is wrong.
+                let is_merged = retries < MAX_RETRIES /\ calls |> any(c => _has_merged_arguments(c))
+                let is_dropped =
+                    is_merged \/ response.stop_reason == StopReason.MALFORMED_TOOL_CALL \/
+                    response.stop_reason == StopReason.SCHEMA_ENFORCEMENT_FAILED
 
                 if response.blocks.count == 0 /\ !is_dropped /\ response.stop_reason != StopReason.PAUSED then
                     return TurnResult.FAILED("the model's response was empty")
@@ -145,6 +149,7 @@ namespace Agent is
                     continue
                 fi
 
+                retries = 0
                 _conversation.add_response(response)
 
                 if calls.count > 0 then
@@ -171,7 +176,7 @@ namespace Agent is
                 fi
             od
 
-            return TurnResult.FAILED("this turn has made {max_requests} requests, which is the maximum")
+            return TurnResult.FAILED("stopped after {max_requests} requests to the model, which is the maximum for one turn. The change might not be finished. To continue, type: carry on")
         si
 
         _receive() -> Future[RESPONSE] is
@@ -217,6 +222,13 @@ namespace Agent is
             return results
         si
 
+        _has_merged_arguments(call: TOOL_CALL) -> bool =>
+            if let tool = _tools |> find(t => t.name =~ call.tool) then
+                ARGUMENTS(call.arguments).has_merged_arguments(tool.parameters)
+            else
+                false
+            fi
+
         _call(call: TOOL_CALL) -> Future[TOOL_RESULT] is
             let arguments = ARGUMENTS(call.arguments)
 
@@ -234,6 +246,17 @@ namespace Agent is
 
             if !tool? then
                 return TOOL_RESULT("there isn't a tool called {name}. The tools are {_tools |> map(t => t.name) |> join(", ")}", true)
+            fi
+
+            let unknown = arguments.unknown(tool.parameters)
+
+            if unknown.count > 0 then
+                let names = tool.parameters |> map(p => p.name) |> join(", ")
+
+                return
+                    TOOL_RESULT(
+                        "{name} doesn't have an argument called {unknown |> join(" or ")}. "
+                        "{if names =~ "" then "It doesn't have any arguments" else "Its arguments are {names}" fi}", true)
             fi
 
             let is_cancellable = tool.is_cancellable

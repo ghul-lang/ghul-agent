@@ -15,6 +15,9 @@ namespace Agent is
     ///
     /// All of them are absolute paths without symbolic links.
     class ALLOWED_DIRECTORIES(project: string public, readable: string[] public, writable: string[] public) is
+        // How much of a wrong path an error has.
+        MAX_SHOWN_LENGTH: int static => 200
+
         /// The absolute path for a path from the model.
         ///
         /// Throws a `ToolException` if the path is empty or has `..` in it.
@@ -24,7 +27,11 @@ namespace Agent is
             fi
 
             if path |> any(c => c < ' ') then
-                throw ToolException("the path has a control character in it")
+                let shown = if path.length > MAX_SHOWN_LENGTH then "{path.substring(0, MAX_SHOWN_LENGTH)}…" else path fi
+
+                throw ToolException(
+                    "the path that arrived is {Json.write(Json.of(shown))}. A path has to be on one line, without other characters after "
+                    "the name. Parts of the call's other arguments may have ended up in it, so make the call again")
             fi
 
             if path.split('/') |> any(n => n =~ "..") then

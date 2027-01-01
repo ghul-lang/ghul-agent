@@ -34,10 +34,10 @@ si
 @test()
 a_turn_does_not_go_on_forever() is
     let test_project = use TEST_PROJECT()
-    let model = SIMULATED_MODEL([called("t{i}", "list_files", "{{}}") for i in 1::40])
+    let model = SIMULATED_MODEL([called("t{i}", "list_files", "{{}}") for i in 1::120])
 
-    assert reason_of(agent_for(test_project, model, RECORDING_DISPLAY()).run_turn("go").result).contains("25 requests")
-    assert model.requests.count == 25
+    assert reason_of(agent_for(test_project, model, RECORDING_DISPLAY()).run_turn("go").result).contains("100 requests")
+    assert model.requests.count == 100
 
     let failing = SIMULATED_MODEL([called("t{i}", "nothing", "{{}}") for i in 1::40])
 
@@ -169,4 +169,64 @@ a_response_about_the_marker_is_not_malformed() is
 
     assert reason_of(agent_for(test_project, Agent.GEMMA_MODEL(model), RECORDING_DISPLAY()).run_turn("go").result) =~ "finished"
     assert model.requests.count == 1
+si
+
+// What Beam sent when it was asked to add a union to a file, with its file's name.
+MERGED: string => "{{\"path\":\"src/one.ghul\\\">\\nold_text\\\">\\nuse default\\n\\\">\\nnew_text\\\">\\nuse default\",\"old_text\":\"second\",\"new_text\":\"2nd\"}}"
+
+@test()
+a_call_with_merged_arguments_is_asked_for_again() is
+    let test_project = use TEST_PROJECT()
+    let display = RECORDING_DISPLAY()
+    let edit = "{{\"path\":\"src/one.ghul\",\"old_text\":\"second\",\"new_text\":\"2nd\"}}"
+    let model = SIMULATED_MODEL([called("a", "edit_file", MERGED), called("b", "edit_file", edit), said("ok", StopReason.FINISHED)])
+
+    assert reason_of(agent_for(test_project, model, display).run_turn("go").result) =~ "finished"
+    assert test_project.get("project/src/one.ghul") =~ "first\n2nd\nthird\n"
+
+    // The malformed call isn't in the conversation, so the model can't copy it.
+    assert model.requests |> list() =~ [1, 1, 3]
+    assert display.calls.count == 1
+si
+
+@test()
+merged_arguments_are_found_in_every_argument() is
+    let parameters = [Agent.PARAMETER.path("path", ""), Agent.PARAMETER.text("old_text", ""), Agent.PARAMETER.text("new_text", "")]
+    let is_merged = (json: string) => Agent.ARGUMENTS(Json.parse(json)).has_merged_arguments(parameters)
+
+    assert is_merged(MERGED)
+    assert is_merged("{{\"path\":\"a.ghul.new\\\">\\nplaceholder\",\"new_text\":\"x\"}}")
+    assert is_merged("{{\"path\":\"a.ghul\",\"old_text\":\"a\\\">\\nnew_text\\\">\\nb\",\"new_text\":\"b\"}}")
+    assert is_merged("{{\"path\":\"a.ghul\\\" old_text=124 new_text=40\"}}")
+    assert is_merged("{{\"path\":\"a.ghul\",\"old_text\":\"a\\n<arg_key>new_text</arg_key>\\n<arg_value>b\",\"new_text\":\"b\"}}")
+    assert !is_merged("{{\"path\":\"a.html\",\"old_text\":\"<p class=\\\"a\\\">\\ntext\",\"new_text\":\"\"}}")
+si
+
+@test()
+merged_arguments_that_go_on_are_reported() is
+    let test_project = use TEST_PROJECT()
+    let display = RECORDING_DISPLAY()
+    let calls = [called("t{i}", "edit_file", MERGED) for i in 1::4]
+    let model = SIMULATED_MODEL(calls ++ [said("sorry", StopReason.FINISHED)] |> list())
+
+    assert reason_of(agent_for(test_project, model, display).run_turn("go").result) =~ "finished"
+    assert model.requests |> list() =~ [1, 1, 1, 1, 3]
+    assert display.results[0].starts_with("the path that arrived is ")
+si
+
+@test()
+an_unknown_argument_is_an_error() is
+    let test_project = use TEST_PROJECT()
+    let display = RECORDING_DISPLAY()
+    let model = SIMULATED_MODEL([
+        called("a", "edit_file", "{{\"path\":\"src/one.ghul\",\"old_string\":\"first\",\"new_string\":\"1st\"}}"),
+        called("b", "read_file", "{{\"path\":\"src/one.ghul\",\"offset\":2}}"),
+        said("ok", StopReason.FINISHED)
+    ])
+
+    assert reason_of(agent_for(test_project, model, display).run_turn("go").result) =~ "finished"
+    assert display.results |> list() =~ [
+        "edit_file doesn't have an argument called old_string or new_string. Its arguments are path, old_text, new_text",
+        "read_file doesn't have an argument called offset. Its arguments are path, first, count"
+    ]
 si
