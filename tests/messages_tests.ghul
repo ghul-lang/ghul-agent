@@ -255,6 +255,21 @@ sends_a_picture_to_a_model_that_accepts_images() is
 si
 
 @test()
+sends_and_removes_the_pictures_of_one_result_together() is
+    let conversation = conversation_with_pictures(1)
+    let result = Agent.TOOL_RESULT("four", false)
+    let images = () => written(conversation, true).split('"') |> count(s => s =~ "AQID")
+
+    result.pictures = repeat(Agent.PICTURE([1ub, 2ub, 3ub], 5, 6), 8) |> ARRAY()
+    conversation.add_results([Agent.UserBlock.TOOL_RESULT("more", result)])
+    assert images() == 9
+
+    conversation.remove_old_pictures()
+    assert images() == 0
+    assert written(conversation, true).contains("four\\n(The pictures aren't here any more.")
+si
+
+@test()
 removes_old_pictures() is
     let pictures = (conversation: Agent.CONVERSATION) => written(conversation, true).split('"') |> count(s => s =~ "AQID")
     let few = conversation_with_pictures(8)

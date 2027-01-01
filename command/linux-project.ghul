@@ -36,6 +36,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
     // could put a symbolic link in the way of what the agent writes here.
     _evaluation_directory: string
     _evaluation_count: int
+    _window_count: int
 
     _analyzer: Process.Child?
 
@@ -152,7 +153,43 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
             fi
     si
 
+    has_windows: bool => true
+
     run(arguments: string[], input: string) -> Future[Agent.RUN_RESULT] is
+        let (directory, name) = _program
+
+        return await _run_program(directory, name, arguments, input, [])
+    si
+
+    run_in_window(arguments: string[], input: string, steps: Agent.WINDOW_STEPS) -> Future[Agent.WINDOW_RUN] is
+        let (directory, name) = _program
+
+        _window_count = _window_count + 1
+
+        // Each call has new names, so that an old file can't be taken for a new one.
+        let file = "window-steps-{_window_count}"
+        let path = "{_temporary_directory}/{file}"
+
+        IO.File.write_all_text(path, steps.steps)
+
+        let result = await _run_program(directory, name, arguments, input, [SANDBOX.environment_variable("GHUL_GUI_STEPS", path)])
+        let report = _read_result("{file}.report")
+
+        let pictures = LIST[ubyte[]?]()
+
+        for picture in steps.pictures do
+            pictures.add(_read_result(picture))
+        od
+
+        return
+            Agent.WINDOW_RUN(
+                result,
+                if report? then Text.Encoding.utf8.get_string(report |> ARRAY()) else null fi,
+                pictures)
+    si
+
+    // The directory and the name of the project's program.
+    _program: (directory: string, name: string) is
         let name = Json.as_string(Json.get(Json.parse(_read(MANIFEST)), "name") ?? Json.of("")) ?? ""
         let directory = "{_files.project}/out/native"
 
@@ -160,11 +197,11 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
             throw ToolException("the project doesn't have a program that can run here. Its manifest needs the kind program and the target native")
         fi
 
-        return await _run_program(directory, name, arguments, input)
+        return (directory, name)
     si
 
-    _run_program(directory: string, name: string, arguments: string[], input: string) -> Future[Agent.RUN_RESULT] is
-        let rules = [SANDBOX.read(directory), SANDBOX.memory(MEMORY_LIMIT), SANDBOX.SINGLE_PROCESS_GROUP, SANDBOX.environment_variable("HOME", _temporary_directory)]
+    _run_program(directory: string, name: string, arguments: string[], input: string, more: string[]) -> Future[Agent.RUN_RESULT] is
+        let rules = [SANDBOX.read(directory), SANDBOX.memory(MEMORY_LIMIT), SANDBOX.SINGLE_PROCESS_GROUP, SANDBOX.environment_variable("HOME", _temporary_directory)] ++ more |> list()
 
         return await _run(_sandboxed("{directory}/{name}", arguments, rules), input, RUN_TIMEOUT_MS)
     si
@@ -211,9 +248,9 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
             throw ToolException("the compiler didn't make a program")
         fi
 
-        let result = await _run_program(program, EVALUATION_MANIFEST.PROGRAM, [], "")
+        let result = await _run_program(program, EVALUATION_MANIFEST.PROGRAM, [], "", [])
 
-        return Agent.Evaluation.RAN(result, _read_picture(picture))
+        return Agent.Evaluation.RAN(result, _read_result(picture))
     si
 
     // The manifest with what it inherits from a collection. If there isn't one, the code is evaluated without a project.
@@ -232,7 +269,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
     si
 
     // A program made this, so it can be anything, such as a symbolic link or a FIFO. `LINUX_FILES` rejects those.
-    _read_picture(name: string) -> ubyte[]? is
+    _read_result(name: string) -> ubyte[]? is
         if !(IO.Directory.get_files(_temporary_directory) |> any(p => p.ends_with("/{name}"))) then
             return null
         fi

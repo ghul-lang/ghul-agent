@@ -64,12 +64,12 @@ namespace Agent is
 
                 if let user: Message.USER = message then
                     for i in 0..user.blocks.count do
-                        if let block: UserBlock.TOOL_RESULT = user.blocks[i] /\ block.result.picture? /\ left > 0 then
-                            left = left - 1
+                        if let block: UserBlock.TOOL_RESULT = user.blocks[i] /\ block.result.pictures.count > 0 /\ left > 0 then
+                            left = left - block.result.pictures.count
                             user.blocks[i] =
                                 UserBlock.TOOL_RESULT(
                                     block.id,
-                                    TOOL_RESULT("{block.result.text}\n(The picture isn't here any more. To see it, make it again.)", block.result.is_error))
+                                    TOOL_RESULT("{block.result.text}\n({if block.result.pictures.count > 1 then "The pictures aren't here any more. To see them, make them again." else "The picture isn't here any more. To see it, make it again." fi})", block.result.is_error))
                         fi
                     od
                 fi
@@ -78,11 +78,11 @@ namespace Agent is
 
         _pictures_in(message: Message) -> int static =>
             case message
-            when u: Message.USER then u.blocks |> count(b => _has_picture(b))
+            when u: Message.USER then u.blocks |> map(b => _pictures_in(b)) |> sum()
             when a: Message.ASSISTANT then 0
             esac
 
-        _has_picture(block: UserBlock) -> bool static => if let r: UserBlock.TOOL_RESULT = block then r.result.picture? else false fi
+        _pictures_in(block: UserBlock) -> int static => if let r: UserBlock.TOOL_RESULT = block then r.result.pictures.count else 0 fi
 
         // If a request failed, the last message is still the user's. User and assistant messages have to alternate, so this adds to it.
         _add_from_user(blocks: UserBlock[]) is

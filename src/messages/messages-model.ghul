@@ -212,8 +212,8 @@ namespace Agent is
             Json.set(result, "type", Json.of("tool_result"))
             Json.set(result, "tool_use_id", Json.of(id))
 
-            if accepts_images /\ value.picture? then
-                Json.set(result, "content", Json.array([_text(value.text), _image(value.picture)]))
+            if accepts_images /\ value.pictures.count > 0 then
+                Json.set(result, "content", Json.array([_text(value.text)] ++ (value.pictures |> map(p => _image(p)))))
             else
                 Json.set(result, "content", Json.of(value.text))
             fi

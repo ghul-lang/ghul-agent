@@ -1,0 +1,239 @@
+namespace Agent is
+    use default
+
+    /// What a program did in a window that isn't on a screen.
+    ///
+    /// - result: what it did besides that
+    /// - report: what the window wrote, or null if the program didn't open it
+    /// - pictures: the PNG file of each of the steps' `pictures`, or null for one that it didn't write
+    class WINDOW_RUN(result: RUN_RESULT public, report: string? public, pictures: (ubyte[]?)[] public)
+
+    /// The steps of a window, as the model writes them. `steps` has them as ghul-gui reads them.
+    class WINDOW_STEPS is
+        /// The maximum number of pictures, with the one after the last step. Each uses tokens.
+        MAX_PICTURES: int static => 4
+
+        /// The maximum time that all the steps can wait, in milliseconds.
+        MAX_WAIT_MS: int static => 5_000
+
+        // Other names for a key than the one in `KeyCode`.
+        _OTHER_NAMES: MAP[string, string] static => MAP([("esc", "ESCAPE"), ("return", "ENTER"), ("del", "DELETE"), ("ins", "INSERT")])
+
+        _NAMES: string[] static =>
+            [
+                "ENTER", "ESCAPE", "BACKSPACE", "TAB", "INSERT", "DELETE", "UP", "DOWN", "LEFT", "RIGHT", "HOME", "END", "PAGE_UP", "PAGE_DOWN",
+                "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"
+            ]
+
+        _steps: LIST[string]
+        _pictures: LIST[string]
+        _after: LIST[string]
+        _name: string
+        _waited: int
+
+        /// The steps for ghul-gui, one on each line.
+        steps: string => _steps |> join("\n")
+
+        /// The names of the files for the pictures.
+        pictures: string[] => _pictures
+
+        /// Reads the steps.
+        ///
+        /// - text: what the model wrote
+        /// - name: what the names of the pictures start with
+        ///
+        /// Throws a `ToolException` if a step isn't right.
+        init(text: string, name: string) is
+            _steps = LIST[string]()
+            _pictures = LIST[string]()
+            _after = LIST[string]()
+            _name = name
+
+            let last mut = "picture"
+
+            for line in text.split('\n') |> map(l => l.trim_start().trim_end('\r')) |> filter(l => l.trim() !~ "") do
+                _add(line)
+                last = line.trim()
+            od
+
+            if !(last =~ "picture") \/ _pictures.count == 0 then
+                _take_picture()
+            fi
+
+            if _pictures.count > MAX_PICTURES then
+                throw ToolException("the window's steps take {_pictures.count} pictures, with the one after the last step. The maximum is {MAX_PICTURES}")
+            elif _waited > MAX_WAIT_MS then
+                throw ToolException("the window's steps wait for {_waited} ms. The maximum is {MAX_WAIT_MS}")
+            fi
+        si
+
+        /// What to tell the model about the window.
+        ///
+        /// - report: what the window wrote, or null
+        /// - sizes: what there is to say about each picture, or null if there isn't one
+        describe(report: string?, sizes: (string?)[]) -> string is
+            if !report? then
+                return
+                    "It didn't open a window that takes the steps, so there isn't a picture. That needs ghul-gui 4.2.0 or later, and a window from "
+                    "its function `open_window`."
+            fi
+
+            let result = LIST[string]()
+
+            for i in 0..sizes.count do
+                let size = sizes[i]
+
+                result.add("Picture {i + 1}, {_after[i]}: {size ?? "the window didn't show anything"}.")
+            od
+
+            for line in report.split('\n') do
+                let words = line.split(' ')
+
+                if words[0] =~ "closed" then
+                    let left = parse[int](words[1]) ?? 0
+
+                    // The last picture is a step too.
+                    if left > 0 then
+                        result.add("The program closed the window itself{if left > 1 then ", before it got all the steps" else "" fi}.")
+                    fi
+                elif words[0] =~ "ended" then
+                    result.add("After the last step, the window asked the program to close. It didn't, so it was terminated.")
+                fi
+            od
+
+            return result |> join("\n")
+        si
+
+        _add(line: string) is
+            let words = line.split(' ') |> filter(w => w !~ "") |> list()
+            let name = words[0]
+
+            case name
+            when "click" then
+                let button = if words.count == 4 /\ words[3] =~ "right" then 3 else 1 fi
+                let (x, y) = (_number(line, words, 1), _number(line, words, 2))
+
+                if words.count > 4 \/ (words.count == 4 /\ !(["left", "right"] |> any(b => b =~ words[3]))) then
+                    _reject(line)
+                fi
+
+                _steps.add_range(["move {x} {y}", "down {x} {y} {button}", "up {x} {y} {button}"])
+            when "drag" then
+                let (x, y, to_x, to_y) = (_number(line, words, 1), _number(line, words, 2), _number(line, words, 3), _number(line, words, 4))
+
+                if words.count > 5 then
+                    _reject(line)
+                fi
+
+                _steps.add_range(
+                    [
+                        "move {x} {y}", "down {x} {y} 1", "move {(x + to_x) / 2} {(y + to_y) / 2}", "move {to_x} {to_y}", "up {to_x} {to_y} 1"
+                    ])
+            when "type" then
+                if line.length < 6 then
+                    _reject(line)
+                fi
+
+                for c in line.substring(5) do
+                    _press("{int(c)}{if c.is_upper then " shift" else "" fi}")
+                od
+            when "key" then
+                _press(_key(line, line.substring(3).trim()))
+            when "wait" then
+                let time = _number(line, words, 1)
+
+                if words.count > 2 \/ time < 0 then
+                    _reject(line)
+                fi
+
+                _waited = _waited + min(time, MAX_WAIT_MS + 1)
+                _steps.add("wait {time}")
+            when "picture" then
+                if words.count > 1 then
+                    _reject(line)
+                fi
+
+                _take_picture()
+            else
+                _reject(line)
+            esac
+
+            if !(name =~ "picture") then
+                _last = line.trim()
+            fi
+        si
+
+        // The last step that isn't a picture.
+        _last: string?
+
+        _take_picture() is
+            let name = "{_name}-{_pictures.count + 1}.png"
+
+            _pictures.add(name)
+            _after.add(if let last = _last then "after `{last}`" else "before the first step" fi)
+            _steps.add("picture {name}")
+        si
+
+        _press(key: string) => _steps.add_range(["key-down {key}", "key-up {key}"])
+
+        // A key such as `Enter`, `a` or `Ctrl+Shift+Left`.
+        _key(line: string, text: string) -> string is
+            // The last key can itself be a plus sign.
+            let is_plus = text =~ "+" \/ text.ends_with("++")
+            let parts = (if is_plus then text.substring(0, text.length - 1).trim_end('+') else text fi).split('+') |> map(p => p.trim()) |> filter(p => p !~ "") |> list()
+            let key = if is_plus then "+" elif parts.count > 0 then parts[parts.count - 1] else "" fi
+            let before = if is_plus then parts else parts |> take(parts.count - 1) |> list() fi
+            let modifiers = before |> map(m => _modifier(m.to_lower())) |> list()
+
+            if modifiers |> any(m => !m?) then
+                _reject(line)
+            fi
+
+            let after = modifiers |> map(m => " {m}") |> string()
+
+            if key.length == 1 then
+                let character = if before.count > 0 then key.to_lower()[0] else key[0] fi
+
+                return "{int(character)}{after}{if before.count == 0 /\ character.is_upper then " shift" else "" fi}"
+            elif key.to_lower() =~ "space" then
+                return "32{after}"
+            fi
+
+            let simple = (name: string) => name.to_lower().replace("_", "").replace(" ", "").replace("-", "")
+            let others = _OTHER_NAMES
+            let wanted = simple(key)
+            let code = if others.contains_key(wanted) then others[wanted] else _NAMES |> find(n => simple(n) =~ wanted) fi
+
+            if !code? then
+                _reject(line)
+            fi
+
+            return "{code}{after}"
+        si
+
+        _modifier(name: string) -> string? static =>
+            case name
+            when "ctrl", "control" then "control"
+            when "shift" then "shift"
+            when "alt" then "alt"
+            else null
+            esac
+
+        _number(line: string, words: string[], at: int) -> int static is
+            if at < words.count then
+                if let number = parse[int](words[at].trim([',', '(', ')'])) then
+                    return number
+                fi
+            fi
+
+            _reject(line)
+            return 0
+        si
+
+        _reject(line: string) static is
+            throw ToolException(
+                "`{line.trim()}` isn't a step of a window. The steps are `click X Y`, `click X Y right`, `drag X Y X Y`, `type TEXT`, `key NAME`, "
+                "`wait MILLISECONDS` and `picture`, one on each line")
+        si
+    si
+si
