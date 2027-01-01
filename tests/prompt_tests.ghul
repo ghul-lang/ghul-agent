@@ -25,3 +25,11 @@ only_mentions_the_tools_that_the_model_has() is
     assert both.contains("make it happen with `run` or `evaluate`, or") /\ both.contains("`read_reference`")
     assert both.ends_with("the guide")
 si
+
+@test()
+says_whether_the_model_can_see_a_window() is
+    let run = (accepts_images: bool) => prompt_for([], [Agent.RUN_PROGRAM(WINDOW_RUNNER(null, []), accepts_images)])
+
+    assert run(true).contains("You can see a program's window only if") /\ !run(true).contains("You can't see the window")
+    assert run(false).contains("You can't see the window") /\ !run(false).contains("only if you run the program with `window`")
+si
