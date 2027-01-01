@@ -176,7 +176,7 @@ namespace Agent is
                 fi
             od
 
-            return TurnResult.FAILED("this turn has made {max_requests} requests, which is the maximum")
+            return TurnResult.FAILED("stopped after {max_requests} requests to the model, which is the maximum for one turn. The change might not be finished. To continue, type: carry on")
         si
 
         _receive() -> Future[RESPONSE] is

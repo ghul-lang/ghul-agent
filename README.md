@@ -30,8 +30,8 @@ llama-server --model gemma-4-12b.gguf --jinja --ctx-size 65536 --port 8181
 The agent uses `http://localhost:8181` unless you give it another address. If the service needs an API key, set the
 environment variable `GHUL_AGENT_KEY` to it.
 
-Gemma sometimes writes a tool call as text, which `llama-server` can't parse. The agent then drops that response and asks
-again, up to three times for each of your requests.
+Models sometimes write a malformed tool call. Gemma can write one as text, which `llama-server` can't parse, and other models
+can put all of a call's arguments in the first one. The agent then drops that response and asks again, up to three times in a row.
 
 The service gets everything that the model reads, including the text of your files.
 
@@ -59,6 +59,9 @@ The agent doesn't ask before it changes a file. To put back everything that your
 If you or another program changed one of those files since then, the agent leaves that file as it is.
 
 Press Ctrl-C to stop a response or a program that is running, and type `/quit` to finish.
+
+The agent stops if it has sent 100 requests to the model for one of your requests. It tells you so, because the change might not be
+finished. To let it continue, type `carry on`.
 
 To make one request without a conversation, put it at the end of the command:
 
