@@ -85,6 +85,7 @@ namespace Agent is
                     "- Then use {try_it} to check that the project does what the user asked for. Once it does, stop: don't improve it any "
                     "further.\n"
                     "{windows}"
+                    "{if tools.contains("test") then "- If the project has tests, run them after your change, and add one for what you changed.\n" else "" fi}"
                 else
                     "- You can't run anything, so don't say that the program works.\n"
                 fi

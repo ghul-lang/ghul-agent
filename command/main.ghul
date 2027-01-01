@@ -138,6 +138,10 @@ tools(sources: Agent.TEXT_FILES, project: LINUX_PROJECT?, reference: string?, ac
         result.add_range(Agent.CompilerTools.all(compiler))
         result.add(Agent.RUN_PROGRAM(project, accepts_images))
         result.add(Agent.EVALUATE(project, accepts_images))
+
+        if project.has_tests then
+            result.add(Agent.TEST_PROJECT(project))
+        fi
     else
         result.add_range(Agent.FileTools.all(sources))
     fi

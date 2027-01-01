@@ -112,6 +112,7 @@ The model can:
 - edit a file, create a file, replace a file that it has read, and delete a file that it created
 - compile the project, and run its program
 - run a few lines of ghūl that use the project's functions, and get the value of the last one
+- run the project's tests, and get the ones that failed
 - find a declaration by name, what is in a type, and everything that uses it
 - look something up in a text that you name with `--reference`
 
@@ -140,6 +141,15 @@ picture
 The program then runs in a window that isn't on your screen, and the model gets up to 4 pictures of it. The program still
 runs in the sandbox, without a connection to your display.
 
+### running the tests
+
+If the project has tests, the model can run them with the tool `test`, as you do with `ghul test`. The project has tests if its
+`ghul-project.json`, or the one in its directory `tests`, has a section `test`. The model gets a line for each test that failed.
+
+The tests run in the same sandbox as the program, with a timeout of 60 seconds. Run `ghul test` once yourself before you start the
+agent, because it fetches the library [ghul-testing](https://github.com/ghul-lang/ghul-testing). The agent checks for tests when
+it starts. If you add the first test later, start the agent again.
+
 ### pictures
 
 A picture can be up to 2,000 pixels wide and high, and its PNG file up to 1 MB. When you make a new request and the
@@ -164,7 +174,7 @@ runs in one too. The sandbox uses Landlock and seccomp:
 - It can only read files in the project that aren't hidden, and the system's own programs and libraries.
 - It can only write files in a temporary directory, which is deleted when the agent exits.
 - It can't read your environment variables, or send signals to processes outside the sandbox.
-- It has a memory limit of 256 MB and a timeout of 10 seconds.
+- It has a memory limit of 256 MB, and a timeout of 10 seconds, or 60 seconds for the tests.
 
 The compiler runs in a sandbox too: it can write only in the project's `out` directory and in temporary directories. It can't
 use the network, so build the project once with `ghul build` before you start the agent. That fetches the libraries that
@@ -206,7 +216,7 @@ runs on:
 | `Agent.Transport` | sends a request to the model's service, and streams the response |
 | `Agent.Display` | shows the response, the tool calls and the changes |
 | `Agent.Analyzer` | starts the compiler, and passes requests to it. You need it only for the tools that use the compiler |
-| `Agent.Runner` | compiles the project and runs its program. You need it only for the tool `run` |
+| `Agent.Runner` | compiles the project and runs its program. You need it only for the tools `run` and `test` |
 | `Agent.Evaluator` | compiles the project with an extra file, which `Agent.EVALUATION_SOURCE` writes, and runs that. You need it only for the tool `evaluate` |
 
 The library has a display, a system prompt and a prompt loop for a program that runs in a terminal:

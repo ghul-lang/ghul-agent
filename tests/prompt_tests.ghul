@@ -24,6 +24,7 @@ only_mentions_the_tools_that_the_model_has() is
     assert only_run.contains("make it happen with `run`, or") /\ !only_run.contains("`evaluate`")
     assert both.contains("make it happen with `run` or `evaluate`, or") /\ both.contains("`read_reference`")
     assert both.ends_with("the guide")
+    assert !both.contains("has tests") /\ prompt_for([], [run, Agent.TEST_PROJECT(SIMULATED_RUNNER(null, Agent.RUN_RESULT("", "", 0, false)))]).contains("has tests")
 si
 
 @test()

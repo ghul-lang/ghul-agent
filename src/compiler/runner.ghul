@@ -47,5 +47,14 @@ namespace Agent is
         /// Throws a `ToolException` if it can't run.
         run_in_window(arguments: string[], input: string, steps: WINDOW_STEPS) -> Future[WINDOW_RUN] =>
             throw ToolException("programs can't have a window here")
+
+        /// Whether the project has tests, and `test` can be used.
+        has_tests: bool => false
+
+        /// Compiles the project's tests and runs them. The exit status is 0 if they all passed, and the output has a line for each one
+        /// that failed.
+        ///
+        /// Throws a `ToolException` if they don't compile, or can't run.
+        test() -> Future[RUN_RESULT] => throw ToolException("the project doesn't have tests")
     si
 si

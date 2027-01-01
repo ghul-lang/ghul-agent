@@ -243,6 +243,18 @@ class SIMULATED_RUNNER(report: string?, result: Agent.RUN_RESULT): Agent.Runner 
         self.arguments = arguments
         return Future.from_result(_result)
     si
+
+    test() -> Future[Agent.RUN_RESULT] => Future.from_result(_result)
+si
+
+@test()
+shows_which_tests_failed() is
+    let report = (output: string, code: int, is_late: bool) =>
+        Agent.TEST_PROJECT(SIMULATED_RUNNER(null, Agent.RUN_RESULT(output, "", code, is_late))).run(Agent.ARGUMENTS(Json.parse("{{}}"))).result
+
+    assert report("2 passed, 0 failed\n", 0, false) =~ "2 passed, 0 failed"
+    assert report("a failed\n1 passed, 1 failed\n", 1, false) =~ "a failed\n1 passed, 1 failed\nTheir exit status is 1."
+    assert report("", -1, true) =~ "The tests didn't write anything.\nThe tests were terminated, because they took too long."
 si
 
 @test()
