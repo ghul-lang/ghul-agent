@@ -336,7 +336,7 @@ class LINUX_FILES: Agent.Files is
 
     _error_message(code: int, path: string) -> string =>
         case code
-        when NOT_FOUND then "{path} doesn't exist"
+        when NOT_FOUND then _directories.not_found(path)
         when ALREADY_EXISTS then "{path} exists already. To change it, use edit_file"
         when OUTSIDE_ROOT then "{path} leaves the folder that it's in"
         when SYMBOLIC_LINK then "{path} is a link that can't be used"

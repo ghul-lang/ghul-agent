@@ -100,7 +100,7 @@ two_calls_give_one_message() is
     trial.run_turn("go")
     assert trial.messages.count == 3
     assert trial.results |> map(r => r.is_error) |> list() =~ [false, true]
-    assert trial.results[1].text =~ "nope doesn't exist"
+    assert trial.results[1].text.starts_with("nope doesn't exist. The folders that you can read are: /")
 si
 
 // llama-server starts a block before the last one stops.
@@ -184,6 +184,23 @@ gives_up_if_a_service_stays_busy() is
     trial.transport.retry_after = null
     trial.transport.replace([(status = 503, text = "{{\"metadata\":{{\"retry_after_seconds\":61}}}}")])
     assert reason_of(trial.run_turn("3")) =~ "the model's service is busy, and asks you to wait 61 seconds. It reports: status 503"
+si
+
+@test()
+stopping_ends_the_wait_for_a_busy_service() is
+    let test_project = use TEST_PROJECT()
+    let trial = TEST_AGENT(test_project, [busy(429), done()], 20)
+    let started = Time.Stopwatch.start_new()
+
+    trial.transport.retry_after = 30
+
+    let turn = trial.agent.run_turn("1")
+
+    trial.agent.stop()
+    assert reason_of(turn.result) =~ "stopped"
+    assert started.elapsed_milliseconds < 10_000L
+    assert trial.transport.requests.count == 1
+    assert reason_of(trial.run_turn("2")) =~ "finished"
 si
 
 @test()
