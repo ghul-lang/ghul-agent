@@ -245,7 +245,7 @@ an_unknown_argument_is_an_error() is
 
     assert reason_of(agent_for(test_project, model, display).run_turn("go").result) =~ "finished"
     assert display.results |> list() =~ [
-        "edit_file doesn't have an argument called old_string or new_string. Its arguments are path, old_text, new_text",
+        "edit_file doesn't have an argument called old_string or new_string. Its arguments are path, old_text, new_text, replace_all",
         "read_file doesn't have an argument called offset. Its arguments are path, first, count"
     ]
 si

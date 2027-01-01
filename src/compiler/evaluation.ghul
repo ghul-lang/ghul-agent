@@ -30,7 +30,9 @@ namespace Agent is
     ///
     /// - code: statements, which can start with `use` lines. The value of the last one is the result
     /// - picture: a path, in ghūl: an expression that gives a string. If the value is a picture, its PNG file is written there
-    class EVALUATION_SOURCE(code: string, picture: string) is
+    /// - imports: what the code can use without a `use`, besides what `use default` has. Each one is a namespace, or a function with its
+    ///   namespace, such as `A.b`. If the project has a function with the same name and parameters, the code uses that one
+    class EVALUATION_SOURCE(code: string, picture: string, imports: string[]) is
         /// What this file is called in the compiler's messages that a model gets.
         NAME: string static => "code"
 
@@ -43,7 +45,16 @@ namespace Agent is
         _statements: LIST[string]
         _picture
 
+        // The `use` statements before the code.
+        _first_uses: string
+
+        init(code: string, picture: string) is
+            self.init(code, picture, [])
+        si
+
         init(..) is
+            _first_uses = "{USE_DEFAULT}{imports |> map(i => "use {i}; ") |> string()}"
+
             let lines = code.replace("\r", "").split('\n')
             let count = lines |> take_while(l => _is_use(l)) |> count()
 
@@ -54,7 +65,7 @@ namespace Agent is
         /// The text of the file.
         text: string =>
             // This is on the first line of the code, so that its `use` lines keep their numbers.
-            "{USE_DEFAULT}{_uses |> join("\n")}\n"
+            "{_first_uses}{_uses |> join("\n")}\n"
             "{_before}"
             "{_statements |> map(l => if l.trim() =~ "" then "\n" else "    {l}\n" fi) |> string()}"
             "    si)\nsi\n"
@@ -150,7 +161,7 @@ namespace Agent is
 
             return
                 if line == 1 then
-                    "1,{Ghul.Math.max(1, column - USE_DEFAULT.length)}{rest}"
+                    "1,{Ghul.Math.max(1, column - _first_uses.length)}{rest}"
                 elif line <= _uses.count then
                     "{line},{column}{rest}"
                 else

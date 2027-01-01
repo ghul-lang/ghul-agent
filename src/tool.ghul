@@ -61,6 +61,9 @@ namespace Agent is
         /// Whether it's the path of a file or a folder, which is always on one line.
         is_path: bool public
 
+        /// Whether it's true or false.
+        is_boolean: bool public
+
         /// A required path.
         path(name: string, description: string) -> PARAMETER static => _path(text(name, description))
 
@@ -85,6 +88,15 @@ namespace Agent is
         /// An optional integer.
         optional_integer(name: string, description: string) -> PARAMETER static => PARAMETER(name, description, true, false)
 
+        /// An optional boolean.
+        optional_boolean(name: string, description: string) -> PARAMETER static is
+            let result = optional_text(name, description)
+
+            result.is_boolean = true
+
+            return result
+        si
+
         /// The JSON Schema for the arguments of a tool.
         schema(parameters: PARAMETER[]) -> Value static is
             let properties = Json.object()
@@ -92,7 +104,7 @@ namespace Agent is
             for p in parameters do
                 let property = Json.object()
 
-                Json.set(property, "type", Json.of(if p.is_integer then "integer" else "string" fi))
+                Json.set(property, "type", Json.of(if p.is_integer then "integer" elif p.is_boolean then "boolean" else "string" fi))
                 Json.set(property, "description", Json.of(p.description))
                 Json.set(properties, p.name, property)
             od
@@ -183,6 +195,27 @@ namespace Agent is
             fi
 
             throw ToolException("the argument {name} has to be text")
+        si
+
+        /// A boolean, which is false if it isn't there. Models sometimes write one as a string, so that's accepted too.
+        ///
+        /// Throws a `ToolException` if it isn't a boolean.
+        boolean(name: string) -> bool is
+            let value = Json.get(_values, name)
+
+            if !value? \/ Json.is_null(value) then
+                return false
+            fi
+
+            let text = (Json.as_string(value) ?? Json.write(value)).trim().to_lower()
+
+            if text =~ "true" then
+                return true
+            elif text =~ "false" \/ text =~ "" then
+                return false
+            fi
+
+            throw ToolException("the argument {name} has to be true or false")
         si
 
         /// An integer, or null if it isn't there. Models sometimes write one as a string, so that's accepted too.

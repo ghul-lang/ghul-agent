@@ -89,6 +89,46 @@ searches_text() is
 si
 
 @test()
+finds_files_by_name() is
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
+
+    test_project.put("project/out/one.ghul", "second\n")
+    test_project.put("project/src/deep/one.txt", "second\n")
+    test_project.put("project/src/deep/two.ghul", "second\n")
+
+    let list = (files: string) => setup.run("list_files", "{{\"files\":\"{files}\"}}")
+
+    assert list("*.ghul") =~ "src/one.ghul\nsrc/deep/two.ghul"
+    assert list("**/*.ghul") =~ list("*.ghul")
+    assert list("one.*") =~ "src/one.ghul\nsrc/deep/one.txt"
+    assert list("t?o.ghul") =~ "src/deep/two.ghul" /\ list("*w*.g*l*") =~ "src/deep/two.ghul"
+    assert list("ghul") =~ "no file has that name" /\ list("*.ghu") =~ "no file has that name"
+    assert setup.run("list_files", "{{\"path\":\"src/deep\",\"files\":\"*\"}}") =~ "src/deep/one.txt\nsrc/deep/two.ghul"
+    assert tool_error(() => list("src/*.ghul")).contains("Put the folder in path")
+    tool_error(() => setup.run("list_files", "{{\"path\":\"none\",\"files\":\"*\"}}"))
+
+    assert setup.run("search", "{{\"text\":\"sec\",\"files\":\"*.txt\"}}") =~ "src/deep/one.txt:1: second"
+    assert setup.run("search", "{{\"text\":\"sec\",\"files\":\"*.none\"}}") =~ "there isn't a file to search"
+si
+
+@test()
+replaces_every_place() is
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
+    let edit = (old: string, new_text: string, all: string) =>
+        setup.run("edit_file", "{{\"path\":\"src/one.ghul\",\"old_text\":\"{old}\",\"new_text\":\"{new_text}\",\"replace_all\":{all}}}")
+
+    assert edit("ir", "\\n", "true") =~ "done. This replaced it 2 times, at lines 1, 4"
+    assert test_project.get("project/src/one.ghul") =~ "f\nst\nsecond\nth\nd\n"
+    assert edit("second", "aaaa", "\"true\"").contains("The file now has:")
+    assert edit("aa", "b", "true") =~ "done. This replaced it 2 times, at lines 3, 3"
+    assert tool_error(() => edit("t", "x", "false")).contains("has old_text 2 times")
+    assert tool_error(() => edit("t", "x", "1")).contains("true or false")
+    assert tool_error(() => edit("none", "x", "true")).contains("isn't in")
+si
+
+@test()
 edits_text_that_occurs_once() is
     let test_project = use TEST_PROJECT()
     let setup = SETUP(test_project)
