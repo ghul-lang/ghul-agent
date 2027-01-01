@@ -111,6 +111,7 @@ namespace Agent is
 
         _run_requests() -> Future[TurnResult] is
             let retries mut = 0
+            let is_retried mut = false
 
             while requests < max_requests do
                 requests = requests + 1
@@ -134,6 +135,17 @@ namespace Agent is
                     is_merged \/ response.stop_reason == StopReason.MALFORMED_TOOL_CALL \/
                     response.stop_reason == StopReason.SCHEMA_ENFORCEMENT_FAILED
 
+                // A model can use all of its tokens to think. It can also lose its way, and do better the next time.
+                if response.stop_reason == StopReason.MAX_TOKENS /\ !(response.blocks |> any(b => _is_usable(b))) then
+                    if is_retried then
+                        return TurnResult.FAILED("the model used all of its {max_output_tokens} output tokens to think, twice")
+                    fi
+
+                    is_retried = true
+                    _display.write_text("\n")
+                    continue
+                fi
+
                 if response.blocks.count == 0 /\ !is_dropped /\ response.stop_reason != StopReason.PAUSED then
                     return TurnResult.FAILED("the model's response was empty")
                 fi
@@ -150,6 +162,7 @@ namespace Agent is
                 fi
 
                 retries = 0
+                is_retried = false
                 _conversation.add_response(response)
 
                 if calls.count > 0 then
@@ -178,6 +191,14 @@ namespace Agent is
 
             return TurnResult.FAILED("stopped after {max_requests} requests to the model, which is the maximum for one turn. The change might not be finished. To continue, type: carry on")
         si
+
+        // Whether a block is more than thinking.
+        _is_usable(block: ResponseBlock) -> bool static =>
+            case block
+            when t: ResponseBlock.TEXT then t.text.trim() !~ ""
+            when _: ResponseBlock.THINKING then false
+            when _: ResponseBlock.TOOL_CALL then true
+            esac
 
         _receive() -> Future[RESPONSE] is
             let stream = use await _model.send(REQUEST(_system_prompt, _tools, _conversation.messages, max_output_tokens))

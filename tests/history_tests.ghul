@@ -63,7 +63,9 @@ a_conversation_is_append_only() is
                 ok(thinks(1).call("t1", "read_file", "{{\"path\":").end("tool_use")),
                 // The response is truncated in a tool call.
                 ok(thinks(2).call("t2", "read_file", "{{\"pa").end("max_tokens")),
+                // All of the response is thinking, twice.
                 ok(thinks(3).end("max_tokens")),
+                ok(thinks(4).end("max_tokens")),
                 // The next turn: the service fails, refuses, and then answers.
                 (status = 500, text = "{{}}"),
                 ok(thinks(5).say("no").end("refusal")),
@@ -73,7 +75,7 @@ a_conversation_is_append_only() is
             ],
             1000)
 
-    assert reason_of(trial.run_turn("go")).contains("truncated")
+    assert reason_of(trial.run_turn("go")).contains("to think, twice")
     assert reason_of(trial.run_turn("again")).contains("refused the request")
     assert reason_of(trial.run_turn("and again")).contains("refused")
     trial.agent.note("(The user undid it.)")
@@ -81,7 +83,7 @@ a_conversation_is_append_only() is
     assert reason_of(trial.run_turn("last")) =~ "finished"
 
     check_history(trial.transport.requests)
-    assert signatures(trial.messages) |> join(" ") =~ "s0 s1 s2 s3 s7"
+    assert signatures(trial.messages) |> join(" ") =~ "s0 s1 s2 s7"
 si
 
 @test()

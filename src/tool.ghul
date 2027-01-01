@@ -7,8 +7,16 @@ namespace Agent is
     /// - text: the result, or what went wrong
     /// - is_error: whether the tool couldn't do what was asked
     class TOOL_RESULT(text: string public, is_error: bool public) is
-        /// A picture, or null. The text has to describe it too, because not every model can get pictures.
-        picture: PICTURE? public
+        /// Its pictures. The text has to describe them too, because not every model can get pictures.
+        pictures: PICTURE[] public
+
+        /// The first picture, or null. Assign it if there is only one.
+        picture: PICTURE? public => pictures |> first(),
+            = value is pictures = if value? then [value] else [] fi; si
+
+        init(..) is
+            pictures = []
+        si
     si
 
     /// A tool that the model can call.

@@ -34,5 +34,18 @@ namespace Agent is
         ///
         /// Throws a `ToolException` if it can't run.
         run(arguments: string[], input: string) -> Future[RUN_RESULT]
+
+        /// Whether `run_in_window` can be used.
+        has_windows: bool => false
+
+        /// Runs the program that `build` made, with a window that isn't on a screen. `Gui.use_window_steps` in ghul-gui describes it.
+        ///
+        /// - arguments: the program's arguments
+        /// - input: its standard input
+        /// - steps: what to do in the window
+        ///
+        /// Throws a `ToolException` if it can't run.
+        run_in_window(arguments: string[], input: string, steps: WINDOW_STEPS) -> Future[WINDOW_RUN] =>
+            throw ToolException("programs can't have a window here")
     si
 si

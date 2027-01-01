@@ -128,7 +128,7 @@ si
 @test()
 arguments_that_are_not_json_do_not_run() is
     let test_project = use TEST_PROJECT()
-    let trial = TEST_AGENT(test_project, [ok(STREAM_BUILDER().call("t", "create_file", "{{\"path\":\"src/x\",").end("tool_use")), done()], 30)
+    let trial = TEST_AGENT(test_project, [ok(STREAM_BUILDER().call("t", "write_file", "{{\"path\":\"src/x\",").end("tool_use")), done()], 30)
 
     trial.run_turn("go")
     assert trial.results[0] =~ (text = "the arguments aren't valid JSON", is_error = true)
@@ -139,7 +139,7 @@ si
 a_response_that_was_cut_off_does_not_run() is
     let test_project = use TEST_PROJECT()
     let call = "{{\"path\":\"src/x\",\"text\":\"half\"}}"
-    let trial = TEST_AGENT(test_project, [ok(STREAM_BUILDER().call("t", "create_file", call).end("max_tokens")), done(), ok(STREAM_BUILDER().say("a").end("max_tokens"))], 30)
+    let trial = TEST_AGENT(test_project, [ok(STREAM_BUILDER().call("t", "write_file", call).end("max_tokens")), done(), ok(STREAM_BUILDER().say("a").end("max_tokens"))], 30)
 
     assert reason_of(trial.run_turn("go")) =~ "finished"
     assert trial.results[0].is_error /\ trial.results[0].text.contains("cut off")
@@ -252,6 +252,21 @@ sends_a_picture_to_a_model_that_accepts_images() is
         "{{\"type\":\"tool_result\",\"tool_use_id\":\"t0\",\"content\":[{{\"type\":\"text\",\"text\":\"picture 0\"}},"
         "{{\"type\":\"image\",\"source\":{{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"AQID\"}}}}]}}")
     assert written(conversation, false).contains("{{\"type\":\"tool_result\",\"tool_use_id\":\"t0\",\"content\":\"picture 0\"}}")
+si
+
+@test()
+sends_and_removes_the_pictures_of_one_result_together() is
+    let conversation = conversation_with_pictures(1)
+    let result = Agent.TOOL_RESULT("four", false)
+    let images = () => written(conversation, true).split('"') |> count(s => s =~ "AQID")
+
+    result.pictures = repeat(Agent.PICTURE([1ub, 2ub, 3ub], 5, 6), 8) |> ARRAY()
+    conversation.add_results([Agent.UserBlock.TOOL_RESULT("more", result)])
+    assert images() == 9
+
+    conversation.remove_old_pictures()
+    assert images() == 0
+    assert written(conversation, true).contains("four\\n(The pictures aren't here any more.")
 si
 
 @test()

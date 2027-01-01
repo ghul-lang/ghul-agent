@@ -49,8 +49,8 @@ refuses_line_numbers_in_source() is
     let setup = SETUP(test_project)
 
     assert tool_error(() => setup.edit("second", "2\tsecond\n3\tthird")).contains("line numbers")
-    assert tool_error(() => setup.run("create_file", "{{\"path\":\"src/two.ghul\",\"text\":\"1\\tuse default\"}}")).contains("line numbers")
-    assert setup.run("create_file", "{{\"path\":\"src/table.txt\",\"text\":\"1\\tone\"}}") =~ "done"
+    assert tool_error(() => setup.run("write_file", "{{\"path\":\"src/two.ghul\",\"text\":\"1\\tuse default\"}}")).contains("line numbers")
+    assert setup.run("write_file", "{{\"path\":\"src/table.txt\",\"text\":\"1\\tone\"}}") =~ "done"
     assert setup.edit("second", "\tlet x = 1").starts_with("done")
 si
 
@@ -178,7 +178,7 @@ undo_puts_back_the_last_turn() is
     setup.sources.begin_turn()
     setup.edit("second", "2nd")
     setup.edit("2nd", "two")
-    setup.run("create_file", "{{\"path\":\"src/new.ghul\",\"text\":\"new\"}}")
+    setup.run("write_file", "{{\"path\":\"src/new.ghul\",\"text\":\"new\"}}")
 
     assert setup.sources.undo() |> join() =~ "src/new.ghul: put back, src/one.ghul: put back"
     assert test_project.get("project/src/one.ghul") =~ "1st\nsecond\nthird\n"
@@ -214,12 +214,51 @@ text_can_be_put_in_an_empty_file() is
 si
 
 @test()
+replaces_only_a_file_that_it_has_read() is
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
+    let write = (path: string, text: string) => setup.run("write_file", "{{\"path\":\"{path}\",\"text\":\"{text}\"}}")
+    let read = (more: string) => setup.run("read_file", "{{\"path\":\"src/one.ghul\"{more}}}")
+
+    assert tool_error(() => write("src/one.ghul", "new")).contains("you haven't read all of it")
+    read(",\"count\":1")
+    assert tool_error(() => write("src/one.ghul", "new")).contains("you haven't read all of it")
+    read("")
+    assert write("src/one.ghul", "new") =~ "done. This replaced everything that was in the file"
+    assert test_project.get("project/src/one.ghul") =~ "new"
+    assert tool_error(() => write("src/one.ghul", "new")).contains("exactly this text already")
+
+    // It knows what it wrote, and can replace it again, also after an edit.
+    write("src/one.ghul", "newer")
+    setup.edit("newer", "newest")
+    write("src/one.ghul", "last")
+
+    test_project.put("project/src/one.ghul", "mine")
+    assert tool_error(() => write("src/one.ghul", "new")).contains("was changed since you read it")
+    setup.edit("mine", "ours")
+    assert tool_error(() => write("src/one.ghul", "new")).contains("you haven't read all of it")
+    assert test_project.get("project/src/one.ghul") =~ "ours"
+
+    test_project.put("project/src/one.ghul", "a\r\nb\r\n")
+    read("")
+    setup.sources.begin_turn()
+    write("src/one.ghul", "a\\nc\\n")
+    assert test_project.get("project/src/one.ghul") =~ "a\r\nc\r\n"
+
+    write("src/two.ghul", "one")
+    write("src/two.ghul", "two")
+    assert setup.sources.undo().count == 2
+    assert !IO.File.exists("{test_project.project}/src/two.ghul")
+    assert test_project.get("project/src/one.ghul") =~ "a\r\nb\r\n"
+si
+
+@test()
 only_deletes_what_it_made() is
     let test_project = use TEST_PROJECT()
     let setup = SETUP(test_project)
 
     assert tool_error(() => setup.run("delete_file", "{{\"path\":\"src/one.ghul\"}}")).contains("you didn't make")
-    setup.run("create_file", "{{\"path\":\"src/two.ghul\",\"text\":\"new\"}}")
+    setup.run("write_file", "{{\"path\":\"src/two.ghul\",\"text\":\"new\"}}")
     setup.sources.begin_turn()
     setup.run("delete_file", "{{\"path\":\"src/two.ghul\"}}")
     tool_error(() => setup.sources.read("src/two.ghul"))
@@ -231,7 +270,7 @@ only_deletes_what_it_made() is
     tool_error(() => setup.run("delete_file", "{{\"path\":\"src/two.ghul\"}}"))
 
     // Made and deleted in one turn, which leaves nothing.
-    setup.run("create_file", "{{\"path\":\"src/two.ghul\",\"text\":\"new\"}}")
+    setup.run("write_file", "{{\"path\":\"src/two.ghul\",\"text\":\"new\"}}")
     setup.run("delete_file", "{{\"path\":\"src/two.ghul\"}}")
     setup.sources.undo()
     tool_error(() => setup.sources.read("src/two.ghul"))

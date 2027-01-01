@@ -2,14 +2,14 @@ namespace Agent is
     use default
     use Concurrency.Future
 
-    /// The tools for files: `list_files`, `read_file`, `search`, `edit_file`, `create_file` and `delete_file`.
+    /// The tools for files: `list_files`, `read_file`, `search`, `edit_file`, `write_file` and `delete_file`.
     class FileTools is
         /// All of them.
         ///
         /// - sources: the files that they use
         /// - compiler: checks the project after each change to a source file. It can be null
         all(sources: TEXT_FILES, compiler: COMPILER?) -> Tool[] static =>
-            [LIST_FILES(sources), READ_FILE(sources), SEARCH(sources), EDIT_FILE(sources, compiler), CREATE_FILE(sources, compiler), DELETE_FILE(sources, compiler)]
+            [LIST_FILES(sources), READ_FILE(sources), SEARCH(sources), EDIT_FILE(sources, compiler), WRITE_FILE(sources, compiler), DELETE_FILE(sources, compiler)]
 
         /// All of them, without a compiler.
         all(sources: TEXT_FILES) -> Tool[] static => all(sources, null)
@@ -86,10 +86,12 @@ namespace Agent is
 
         run(arguments: ARGUMENTS) -> Future[string] is
             let path = arguments.text("path")
-            let lines = _Lines.of(_sources.read(path))
+            let content = _sources.read(path)
+            let lines = _Lines.of(content)
             let first = max(arguments.integer("first") ?? 1, 1)
 
             if lines.count == 0 then
+                _sources.set_known(path, content)
                 return Future.from_result("the file is empty")
             fi
 
@@ -117,6 +119,10 @@ namespace Agent is
 
             let text = _Lines.numbered(lines, first, count)
             let last = first + count - 1
+
+            if first == 1 /\ last == lines.count then
+                _sources.set_known(path, content)
+            fi
 
             return Future.from_result(
                 if last < lines.count then
@@ -288,7 +294,7 @@ namespace Agent is
 
             // Otherwise nothing could put text in an empty file.
             if old =~ "" /\ content !~ "" then
-                throw ToolException("old_text is empty. To make a new file, use create_file")
+                throw ToolException("old_text is empty. To make a new file, or replace all of this one, use write_file")
             fi
 
             _Lines.check_not_numbered(path, new_text)
@@ -389,14 +395,16 @@ namespace Agent is
         si
     si
 
-    class CREATE_FILE(sources: TEXT_FILES, compiler: COMPILER?): Tool is
+    class WRITE_FILE(sources: TEXT_FILES, compiler: COMPILER?): Tool is
         MAX_CHARACTERS: int static => 64_000
 
         _sources
         _compiler
 
-        name: string => "create_file"
-        description: string => "Makes a new file, and the folders that it needs. It can't replace a file: to change one, use edit_file."
+        name: string => "write_file"
+        description: string =>
+            "Makes a new file, and the folders that it needs, or replaces everything in a file that you have read. "
+            "To change a part of a file, use edit_file."
         parameters: PARAMETER[] => [PARAMETER.path("path", "The file."), PARAMETER.text("text", "Everything that goes in it.")]
 
         // The change itself is shown too.
@@ -411,9 +419,10 @@ namespace Agent is
             fi
 
             _Lines.check_not_numbered(path, text)
-            _sources.create(path, text)
 
-            return "done{await CHECK.report_after_change(path, false, _compiler)}"
+            let is_replaced = _sources.put(path, text)
+
+            return "{if is_replaced then "done. This replaced everything that was in the file" else "done" fi}{await CHECK.report_after_change(path, false, _compiler)}"
         si
     si
 
@@ -422,7 +431,7 @@ namespace Agent is
         _compiler
 
         name: string => "delete_file"
-        description: string => "Deletes a file that you made with create_file. You can't delete any other file."
+        description: string => "Deletes a file that you made with write_file. You can't delete any other file."
         parameters: PARAMETER[] => [PARAMETER.path("path", "The file, as you named it when you made it.")]
 
         run(arguments: ARGUMENTS) -> Future[string] is

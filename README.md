@@ -81,7 +81,7 @@ ghul-agent --write src "Add a comment to each function in src/clock.ghul"
 | `--images` | send pictures to the model. Use it only if the model accepts images |
 | `--thinking` | show the model's thinking |
 | `--thinking-tokens <n>` | set a thinking budget for each response, in tokens. Some services reject this |
-| `--max-output <n>` | set the most tokens that a response can have, including its thinking. The default is 16000 |
+| `--max-output <n>` | set the most tokens that a response can have, including its thinking. The default is 16000. If a response reaches this with only thinking, the agent asks once more |
 | `--adaptive-thinking` | let the model decide how much it thinks. The newest Claude models need this instead of a budget |
 | `--effort <level>` | set the effort, such as `medium` |
 | `--cache-prompt` | ask the service to cache the prompt, so that the next request costs less |
@@ -109,7 +109,7 @@ ghul-agent --write src --thinking-tokens 800 --reference ghul/GHUL.md --guide gh
 The model can:
 
 - list directories, read files and search for text
-- edit a file, create a file, and delete a file that it created
+- edit a file, create a file, replace a file that it has read, and delete a file that it created
 - compile the project, and run its program
 - run a few lines of ghūl that use the project's functions, and get the value of the last one
 - find a declaration by name, what is in a type, and everything that uses it
@@ -124,6 +124,23 @@ instead of your program. Each call starts afresh, so the model can't use a varia
 If the value is a picture, such as a `Raster.IMAGE` from [ghul-raster](https://github.com/ghul-lang/ghul-raster), the model
 gets the picture. Any type that implements `Ghul.Renderable` and has a PNG image works in the same way. The model only gets
 pictures if you use `--images`, and otherwise it gets the picture's size.
+
+### using a program's window
+
+If you use `--images`, the model can also use a program that opens its window with
+[ghul-gui](https://github.com/ghul-lang/ghul-gui) 4.2.0 or later. The model gives the tool `run` a list of steps, such as:
+
+```
+click 120 300
+type 12+3
+key Enter
+picture
+```
+
+The program then runs in a window that isn't on your screen, and the model gets up to 4 pictures of it. The program still
+runs in the sandbox, without a connection to your display.
+
+### pictures
 
 A picture can be up to 2,000 pixels wide and high, and its PNG file up to 1 MB. When you make a new request and the
 conversation has more than 8 pictures, the agent removes all but the last 2 from it.

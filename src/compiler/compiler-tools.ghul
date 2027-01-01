@@ -207,8 +207,15 @@ namespace Agent is
     /// Runs the project's program.
     ///
     /// - runner: how
-    class RUN_PROGRAM(runner: Runner): Tool is
+    /// - accepts_images: whether the model gets pictures. If not, it can't use the program's window
+    class RUN_PROGRAM(runner: Runner, accepts_images: bool): Tool is
         _runner
+        _accepts_images
+        _window_count: int
+
+        init(runner: Runner) is
+            self.init(runner, false)
+        si
 
         name: string => "run"
         is_cancellable: bool => true
@@ -218,15 +225,68 @@ namespace Agent is
         parameters: PARAMETER[] => [
             PARAMETER.optional_text("arguments", "The program's arguments, with spaces between them."),
             PARAMETER.optional_text("input", "What the program can read from standard input.")
-        ]
+        ] ++ _window |> list()
+
+        _window: PARAMETER[] =>
+            if _accepts_images /\ _runner.has_windows then
+                [
+                    PARAMETER.optional_text(
+                        "window",
+                        "Steps to do in the program's window, one on each line. Use it for a program that opens a window with ghul-gui. The user doesn't "
+                        "see that window, and you get pictures of it. The steps are `click X Y`, `click X Y right`, `drag X Y X Y`, `type TEXT`, "
+                        "`key NAME` such as `key Enter` or `key Ctrl+C`, `wait MILLISECONDS`, and `picture`. The positions are pixels of the picture, "
+                        "from its top left. You always get a picture after the last step, and at most {WINDOW_STEPS.MAX_PICTURES}. To only see the "
+                        "window, use `picture`. After the last step the program is asked to close, and it is terminated if it doesn't.")
+                ]
+            else
+                []
+            fi
 
         run(arguments: ARGUMENTS) -> Future[string] is
+            return (await run_with_picture(arguments)).text
+        si
+
+        run_with_picture(arguments: ARGUMENTS) -> Future[TOOL_RESULT] is
+            let window = arguments.optional_text("window") ?? ""
+            let steps = if window.trim() =~ "" then null else WINDOW_STEPS(window, "window-{_window_count}") fi
+
+            _window_count = _window_count + 1
+
             if let report = await _runner.build() then
                 throw ToolException("the project doesn't compile, so the program didn't run:\n{report}")
             fi
 
             let words = (arguments.optional_text("arguments") ?? "").split(' ') |> filter(w => w !~ "") |> list()
-            let result = await _runner.run(words, arguments.optional_text("input") ?? "")
+            let input = arguments.optional_text("input") ?? ""
+
+            if !steps? then
+                return TOOL_RESULT(_report(await _runner.run(words, input)), false)
+            fi
+
+            let ran = await _runner.run_in_window(words, input, steps)
+            let report = _report(ran.result)
+
+            if ran.result.is_stopped then
+                return TOOL_RESULT(report, false)
+            fi
+
+            let pictures = ran.pictures |> map(p => if p? then PICTURE.from_png(p) else null fi) |> ARRAY()
+            let sizes = pictures |> map(p => if p? then "{p.size}{if let why = p.problem then ". You can't get it, because {why}" else "" fi}" else null fi) |> list()
+            let result = TOOL_RESULT("{report}\n{steps.describe(ran.report, sizes)}", false)
+            let usable = LIST[PICTURE]()
+
+            for p in pictures do
+                if p? /\ !p.problem? then
+                    usable.add(p)
+                fi
+            od
+
+            result.pictures = usable
+
+            return result
+        si
+
+        _report(result: RUN_RESULT) -> string static is
             let end = result.state ?? (if result.is_timed_out then "It was terminated, because it took too long." else "Its exit status is {result.exit_code}." fi)
             let output = if result.standard_output =~ "" then "The program didn't write anything." else "The program wrote:\n{result.standard_output}" fi
             let error = if result.standard_error =~ "" then "" else "\nIt wrote to standard error:\n{result.standard_error}" fi

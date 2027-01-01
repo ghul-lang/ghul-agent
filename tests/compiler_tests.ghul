@@ -261,6 +261,71 @@ runs_a_program_that_compiles() is
     assert tool_error(() => run(SIMULATED_RUNNER("oh no", Agent.RUN_RESULT("", "", 0, false)))).contains("oh no")
 si
 
+// Runs a program in a window, and gives the same pictures each time.
+class WINDOW_RUNNER(report: string?, pictures: (ubyte[]?)[]): Agent.Runner is
+    _report
+    _pictures
+    steps: Agent.WINDOW_STEPS?
+
+    restrictions: string => "No network."
+    has_windows: bool => true
+    build() -> Future[string?] => Future.from_result[string?](null)
+    run(arguments: string[], input: string) -> Future[Agent.RUN_RESULT] => Future.from_result(Agent.RUN_RESULT("no window", "", 0, false))
+
+    run_in_window(arguments: string[], input: string, steps: Agent.WINDOW_STEPS) -> Future[Agent.WINDOW_RUN] is
+        self.steps = steps
+        return Future.from_result(Agent.WINDOW_RUN(Agent.RUN_RESULT("", "", 0, false), _report, _pictures))
+    si
+si
+
+@test()
+reads_the_steps_of_a_window() is
+    let steps = (text: string) => Agent.WINDOW_STEPS(text, "p").steps
+
+    assert steps("click 120 300") =~ "move 120 300\ndown 120 300 1\nup 120 300 1\npicture p-1.png"
+    assert steps("click 1, 2 right\npicture") =~ "move 1 2\ndown 1 2 3\nup 1 2 3\npicture p-1.png"
+    assert steps("drag 10 20 30 40") =~ "move 10 20\ndown 10 20 1\nmove 20 30\nmove 30 40\nup 30 40 1\npicture p-1.png"
+    assert steps("type A b").starts_with("key-down 65 shift\nkey-up 65 shift\nkey-down 32\nkey-up 32\nkey-down 98\n")
+    assert steps("picture") =~ "picture p-1.png"
+    assert steps("") =~ "picture p-1.png"
+    assert steps("picture\nwait 50") =~ "picture p-1.png\nwait 50\npicture p-2.png"
+
+    let key = (name: string) => steps("key {name}").split('\n')[0]
+
+    assert key("Enter") =~ "key-down ENTER" /\ key("Return") =~ "key-down ENTER" /\ key("PageUp") =~ "key-down PAGE_UP"
+    assert key("Ctrl+C") =~ "key-down 99 control" /\ key("shift+alt+Left") =~ "key-down LEFT shift alt"
+    assert key("+") =~ "key-down 43" /\ key("Ctrl++") =~ "key-down 43 control" /\ key("space") =~ "key-down 32" /\ key("Q") =~ "key-down 81 shift"
+
+    for wrong in ["click", "click 1", "click 1 2 3", "click a b", "drag 1 2 3", "type", "key", "key Hyper+A", "key Entr", "wait", "wait -1", "picture 2", "press a"] do
+        assert tool_error(() => steps(wrong)).contains("`{wrong}` isn't a step")
+    od
+
+    assert tool_error(() => steps("picture\npicture\npicture\npicture\nkey a")).contains("The maximum is 4")
+    assert tool_error(() => steps("wait 3000\nwait 3000")).contains("The maximum is 5000")
+si
+
+@test()
+runs_a_program_in_a_window() is
+    let run = (runner: WINDOW_RUNNER, window: string) =>
+        Agent.RUN_PROGRAM(runner, true).run_with_picture(Agent.ARGUMENTS(Json.parse("{{\"window\":\"{window}\"}}"))).result
+    let runner = WINDOW_RUNNER("opened 640 480\nclosed 1\n", [png_of(640, 480), null])
+    let result = run(runner, "picture\\nkey Escape")
+
+    assert result.text =~
+        "The program didn't write anything.\nIts exit status is 0.\nPicture 1, before the first step: 640 × 480 pixels.\n"
+        "Picture 2, after `key Escape`: the window didn't show anything.\nThe program closed the window itself."
+    assert result.pictures.count == 1
+
+    assert run(WINDOW_RUNNER("opened 1 1\nclosed 0", [png_of(1, 1)]), "picture").text.ends_with("pixels.")
+    assert run(WINDOW_RUNNER("opened 1 1\nended", [png_of(1, 1)]), "picture").text.contains("so it was terminated")
+    assert run(WINDOW_RUNNER(null, []), "picture").text.contains("ghul-gui 4.2.0 or later")
+    assert run(WINDOW_RUNNER(null, []), "").text.contains("no window")
+
+    let has_window = (tool: Agent.Tool) => tool.parameters |> any(p => p.name =~ "window")
+    assert has_window(Agent.RUN_PROGRAM(runner, true)) /\ !has_window(Agent.RUN_PROGRAM(runner))
+    assert !has_window(Agent.RUN_PROGRAM(SIMULATED_RUNNER(null, Agent.RUN_RESULT("", "", 0, false)), true))
+si
+
 @test()
 reads_a_part_of_the_reference() is
     let reference = Agent.READ_REFERENCE("# all\nintro\n## loops\nfor and while\n```\n# not a heading\n```\n## unions\ncases, not loops\n")
