@@ -109,7 +109,7 @@ ghul-agent --write src --thinking-tokens 800 --reference ghul/GHUL.md --guide gh
 The model can:
 
 - list directories, read files and search for text
-- edit a file, create a file, and delete a file that it created
+- edit a file, create a file, replace a file that it has read, and delete a file that it created
 - compile the project, and run its program
 - run a few lines of ghūl that use the project's functions, and get the value of the last one
 - find a declaration by name, what is in a type, and everything that uses it

@@ -22,10 +22,14 @@ namespace Agent is
         // The files that `create` made, as they were named.
         _created: SET[string]
 
+        // What the model last knew to be in a file, for the files that it has read completely, as they were named.
+        _known: MAP[string, string]
+
         init(..) is
             _turns = LIST[LIST[_UNDO_RECORD]]()
             _records = LIST[_UNDO_RECORD]()
             _created = SET[string]()
+            _known = MAP[string, string]()
         si
 
         /// Starts a new turn, so that `undo` leaves the changes from before.
@@ -59,12 +63,56 @@ namespace Agent is
             return result
         si
 
+        /// Records that the model has read all of a file, so that `put` can replace it.
+        ///
+        /// - text: what the model read
+        set_known(path: string, text: string) is
+            _known[path] = text
+        si
+
+        /// Makes a file, or replaces everything in one. It only replaces a file that the model knows, and that nobody changed since then.
+        ///
+        /// Returns whether it replaced a file. Throws a `ToolException` if it can't make the file or replace it.
+        put(path: string, text: string) -> bool is
+            let before: string? mut = null
+
+            try
+                before = read(path)
+            catch _: ToolException
+                // It doesn't exist, or can't be read. `create` throws an exception that says what is wrong.
+                create(path, text)
+                return false
+            yrt
+
+            if !_known.contains_key(path) then
+                throw ToolException("{path} exists already, and you haven't read all of it. To replace it, read it first. To change a part of it, use edit_file")
+            elif _known[path] !~ before! then
+                throw ToolException("{path} was changed since you read it. Read it again before you replace it")
+            fi
+
+            let after = if before!.contains("\r\n") then text.replace("\r\n", "\n").replace("\n", "\r\n") else text fi
+
+            if after =~ before! then
+                throw ToolException("{path} has exactly this text already")
+            fi
+
+            write(path, after)
+
+            return true
+        si
+
         /// Replaces the text of a file.
         write(path: string, text: string) is
             let before = _files.read(path)
             let after = _encode(text, before)
 
             _files.write(path, after)
+
+            // The model knows what it changed, but not the rest of a file that it hasn't read or that someone else changed.
+            if _known.contains_key(path) then
+                if _known[path] =~ _decode(before) then _known[path] = text else _known.remove(path) fi
+            fi
+
             _records.add(_UNDO_RECORD(path, before, after))
             _display.show_change(FILE_CHANGE(path, _decode(before), text))
         si
@@ -75,6 +123,7 @@ namespace Agent is
 
             _files.create(path, after)
             _created.add(path)
+            _known[path] = text
             _records.add(_UNDO_RECORD(path, null, after))
             _display.show_change(FILE_CHANGE(path, null, text))
         si

@@ -183,6 +183,19 @@ else
     wait "$service_id"
     echo "ok - evaluates code"
 
+    # An error in the project's own code has the path that the model knows.
+    start evaluate-code done
+    cat > "$directory/project/ghul-project.json" <<'END'
+{ "name": "program", "kind": "program", "targets": ["native"], "sources": ["src/*.ghul"],
+  "dependencies": { "ghul-runtime": { "version": ">=65.0.0" } } }
+END
+    printf 'broken() -> int => missing\n' > "$directory/project/src/broken.ghul"
+    run "Try it"
+    has request-2 "src/broken.ghul: 1,"
+    if grep -q '\.\.[a-z/]*src/broken' "$directory/request-2"; then fail "the path of an error is wrong"; fi
+    wait "$service_id"
+    echo "ok - shows where the project's own error is"
+
     # A program that is stopped still gives what it wrote until then.
     start evaluate-long done
     mkfifo "$directory/typed"

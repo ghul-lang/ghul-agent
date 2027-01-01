@@ -46,6 +46,25 @@ a_turn_does_not_go_on_forever() is
 si
 
 @test()
+asks_once_more_if_there_is_only_thinking() is
+    let test_project = use TEST_PROJECT()
+    let thought = Agent.RESPONSE([Agent.ResponseBlock.THINKING("hm")], StopReason.MAX_TOKENS, Agent.USAGE(1, 0, 0, 1), null)
+    let nothing = Agent.RESPONSE([], StopReason.MAX_TOKENS, Agent.USAGE(1, 0, 0, 1), null)
+    let good = SIMULATED_MODEL([thought, said("a", StopReason.FINISHED), nothing, said("a", StopReason.FINISHED)])
+    let agent = agent_for(test_project, good, RECORDING_DISPLAY())
+
+    assert reason_of(agent.run_turn("go").result) =~ "finished"
+    assert reason_of(agent.run_turn("go").result) =~ "finished"
+
+    // The responses that weren't usable aren't in the conversation.
+    assert good.requests |> list() =~ [1, 1, 3, 3]
+
+    let bad = SIMULATED_MODEL([thought, nothing, said("a", StopReason.FINISHED)])
+    assert reason_of(agent_for(test_project, bad, RECORDING_DISPLAY()).run_turn("go").result).contains("to think, twice")
+    assert bad.requests.count == 2
+si
+
+@test()
 a_paused_response_goes_on() is
     let test_project = use TEST_PROJECT()
     let model = SIMULATED_MODEL([said("a", StopReason.PAUSED), said("b", StopReason.FINISHED), said("c", StopReason.CONTEXT_WINDOW_EXCEEDED)])
@@ -60,7 +79,7 @@ si
 stopping_drops_the_response() is
     let test_project = use TEST_PROJECT()
     let create = "{{\"path\":\"src/x\",\"text\":\"\"}}"
-    let model = SIMULATED_MODEL([called("t", "create_file", create), said("ok", StopReason.FINISHED)])
+    let model = SIMULATED_MODEL([called("t", "write_file", create), said("ok", StopReason.FINISHED)])
     let agent = agent_for(test_project, model, RECORDING_DISPLAY())
 
     model.on_next = () => agent.stop()

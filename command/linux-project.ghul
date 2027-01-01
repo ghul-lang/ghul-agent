@@ -198,7 +198,10 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
         elif built.exit_code != 0 then
             let report = "{built.standard_output}{built.standard_error}".trim()
 
-            return Agent.Evaluation.REJECTED(source.reported(report, path).replace("{_files.project}/", ""))
+            // The manifest names the project's files relative to its own directory.
+            let moved = "{_evaluation_directory}/{IO.Path.get_relative_path(_evaluation_directory, _files.project)}/"
+
+            return Agent.Evaluation.REJECTED(source.reported(report, path).replace(moved, "").replace("{_files.project}/", ""))
         fi
 
         // The directory's name depends on the project's settings.
