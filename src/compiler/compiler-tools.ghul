@@ -196,7 +196,7 @@ namespace Agent is
 
     class _SymbolPosition is
         parameters: PARAMETER[] static => [
-            PARAMETER.text("path", "The file."),
+            PARAMETER.path("path", "The file."),
             PARAMETER.integer("line", "The line that has the name, from 1."),
             PARAMETER.text("name", "The name.")
         ]

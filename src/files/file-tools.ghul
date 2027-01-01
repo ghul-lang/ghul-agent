@@ -50,7 +50,7 @@ namespace Agent is
 
         name: string => "list_files"
         description: string => "Lists what is in one folder of the project. The name of a folder ends with a slash."
-        parameters: PARAMETER[] => [PARAMETER.optional_text("path", "The folder. If you leave it out, it's the project's folder.")]
+        parameters: PARAMETER[] => [PARAMETER.optional_path("path", "The folder. If you leave it out, it's the project's folder.")]
 
         run(arguments: ARGUMENTS) -> Future[string] is
             let path = arguments.optional_text("path") ?? "."
@@ -79,7 +79,7 @@ namespace Agent is
             "Reads lines of a file. Each comes with its number and a tab, which aren't part of the file. "
             "Read a file before you edit it."
         parameters: PARAMETER[] => [
-            PARAMETER.text("path", "The file."),
+            PARAMETER.path("path", "The file."),
             PARAMETER.optional_integer("first", "The number of the first line. If you leave it out, it's 1."),
             PARAMETER.optional_integer("count", "The number of lines. The most is {MAX_LINES}.")
         ]
@@ -143,7 +143,7 @@ namespace Agent is
             "The text is plain, not a pattern, and upper and lower case are different."
         parameters: PARAMETER[] => [
             PARAMETER.text("text", "What to find. It's part of one line."),
-            PARAMETER.optional_text("path", "A folder or a file. If you leave it out, it's the project's folder.")
+            PARAMETER.optional_path("path", "A folder or a file. If you leave it out, it's the project's folder.")
         ]
 
         run(arguments: ARGUMENTS) -> Future[string] is
@@ -251,6 +251,15 @@ namespace Agent is
     si
 
     class EDIT_FILE(sources: TEXT_FILES, compiler: COMPILER?): Tool is
+        // How many of the lines that match an error has.
+        MAX_MATCHES: int static => 10
+
+        // How many characters of the old text have to be in the file, in whole lines, for an error to have those lines.
+        MIN_NEAR_LENGTH: int static => 5
+
+        // How many of the lines that are nearest to the old text an error has.
+        MAX_NEAR_LINES: int static => 40
+
         _sources
         _compiler
 
@@ -260,7 +269,7 @@ namespace Agent is
             "without line numbers, and has to be in the file only once. If it isn't, add the lines around it. "
             "Change as little as you can."
         parameters: PARAMETER[] => [
-            PARAMETER.text("path", "The file."),
+            PARAMETER.path("path", "The file."),
             PARAMETER.text("old_text", "The text to replace. It can only be empty if the file is."),
             PARAMETER.text("new_text", "What to put there. If it's empty, the old text is deleted.")
         ]
@@ -294,11 +303,14 @@ namespace Agent is
                 throw ToolException(_near(path, content, old))
             fi
 
-            let second = if old =~ "" then -1 else content.index_of(old, at + 1) fi
+            let others = _others(content, old, at)
 
-            if second >= 0 then
+            if others.count > 0 then
+                let lines = [at] ++ others |> map(i => _line_at(content, i)) |> LIST()
+                let shown = lines |> take(MAX_MATCHES) |> join(", ")
+
                 throw ToolException(
-                    "{path} has old_text more than once, at lines {_line_at(content, at)} and {_line_at(content, second)}. "
+                    "{path} has old_text {lines.count} times, at lines {shown}{if lines.count > MAX_MATCHES then " and more" else "" fi}. "
                     "Add the lines around it")
             fi
 
@@ -315,20 +327,65 @@ namespace Agent is
 
         _line_at(content: string, index: int) -> int => (content.substring(0, index) |> count(c => c == '\n')) + 1
 
-        // Why the old text wasn't found. If only the spaces at the ends of lines are different, this gives the lines as they are.
+        // Where else the old text is, after the first place.
+        _others(content: string, old: string, first: int) -> LIST[int] is
+            let result = LIST[int]()
+
+            if old =~ "" then
+                return result
+            fi
+
+            let at mut = content.index_of(old, first + 1)
+
+            while at >= 0 do
+                result.add(at)
+                at = content.index_of(old, at + 1)
+            od
+
+            return result
+        si
+
+        // Why the old text wasn't found. This gives the lines that are most like it as they are in the file, so that the model can copy them.
         _near(path: string, content: string, old: string) -> string is
             let lines = _Lines.of(content)
+            let trimmed = lines |> map(l => l.trim()) |> LIST()
             let wanted = _Lines.of(old) |> map(l => l.trim()) |> LIST()
+            let best mut = -1
+            let most mut = 0
 
-            for i in 0::lines.count - wanted.count do
-                if 0..wanted.count |> all(j => lines[i + j].trim() =~ wanted[j]) then
-                    let exact = i..i + wanted.count |> map(j => lines[j]) |> join("\n")
+            for i in 0..lines.count do
+                let same mut = 0
 
-                    return "old_text isn't in {path} with those spaces. Lines {i + 1} to {i + wanted.count} are:\n{exact}"
+                // By length, because a line such as `fi` is everywhere.
+                for j in 0..min(wanted.count, lines.count - i) do
+                    if trimmed[i + j] =~ wanted[j] then
+                        same = same + wanted[j].length
+                    fi
+                od
+
+                if same > most then
+                    most = same
+                    best = i
                 fi
             od
 
-            return "old_text isn't in {path}. Read the file again, and copy the text without the line numbers"
+            if most < min(MIN_NEAR_LENGTH, wanted |> map(l => l.length) |> sum()) \/ best < 0 then
+                return "old_text isn't in {path}, and no line of it is. Read the file again"
+            fi
+
+            let count = min(wanted.count, lines.count - best)
+            let exact = lines |> skip(best) |> take(min(count, MAX_NEAR_LINES)) |> join("\n")
+            let different = 0..count |> find(j => trimmed[best + j] !~ wanted[j])
+
+            if let at = different then
+                return
+                    "old_text isn't in {path}. Lines {best + 1} to {best + count} are the most like it, but line {best + at + 1} isn't "
+                    "`{wanted[at]}`. They are:\n{exact}"
+            elif count < wanted.count then
+                return "old_text isn't in {path}, which ends before old_text does. Lines {best + 1} to {best + count} are:\n{exact}"
+            fi
+
+            return "old_text isn't in {path} with those spaces. Lines {best + 1} to {best + count} are:\n{exact}"
         si
     si
 
@@ -340,7 +397,7 @@ namespace Agent is
 
         name: string => "create_file"
         description: string => "Makes a new file, and the folders that it needs. It can't replace a file: to change one, use edit_file."
-        parameters: PARAMETER[] => [PARAMETER.text("path", "The file."), PARAMETER.text("text", "Everything that goes in it.")]
+        parameters: PARAMETER[] => [PARAMETER.path("path", "The file."), PARAMETER.text("text", "Everything that goes in it.")]
 
         // The change itself is shown too.
         summarize(arguments: ARGUMENTS) -> string => arguments.summary(parameters |> take(1) |> list())
@@ -366,7 +423,7 @@ namespace Agent is
 
         name: string => "delete_file"
         description: string => "Deletes a file that you made with create_file. You can't delete any other file."
-        parameters: PARAMETER[] => [PARAMETER.text("path", "The file, as you named it when you made it.")]
+        parameters: PARAMETER[] => [PARAMETER.path("path", "The file, as you named it when you made it.")]
 
         run(arguments: ARGUMENTS) -> Future[string] is
             let path = arguments.text("path")

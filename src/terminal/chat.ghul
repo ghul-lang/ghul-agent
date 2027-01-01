@@ -7,6 +7,9 @@ namespace Agent is
     /// - agent: the agent, whose display is the terminal
     /// - sources: the files that it changes
     class CHAT(agent: AGENT, sources: TEXT_FILES, terminal: TERMINAL_DISPLAY) is
+        // Ghūl's own prompt uses `:exit`.
+        _QUIT: string[] static => ["/quit", "/exit", ":quit", ":exit", ":q", "quit", "exit"]
+
         /// Runs a turn, and returns whether the model finished.
         run_turn(prompt: string) -> Future[bool] is
             let time = Time.Stopwatch.start_new()
@@ -48,7 +51,7 @@ namespace Agent is
             fi
         si
 
-        /// Runs a turn for each line, until the lines end or one of them is `/quit`.
+        /// Runs a turn for each line, until the lines end or one of them is `/quit`, or another usual way to write that.
         ///
         /// - read_line: shows a prompt, and returns the line that the user types, or null at the end
         run(read_line: (string) -> Future[string?]) -> Future is
@@ -59,7 +62,7 @@ namespace Agent is
 
                 let line = await read_line("\n> ")
 
-                if !line? \/ line.trim() =~ "/quit" then
+                if !line? \/ _QUIT |> any(q => q =~ line.trim()) then
                     return
                 elif line.trim() =~ "/undo" then
                     undo()
