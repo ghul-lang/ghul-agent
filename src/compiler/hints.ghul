@@ -15,9 +15,6 @@ namespace Agent is
             ("cannot be reassigned", "let ", "to assign a variable again, declare it with `mut` after its name: `let total mut = 0`."),
             ("cannot be reassigned", "", "to assign a variable again, declare it with `mut` after its name: `let total mut = 0`. In a method, "
                 "if a parameter hides a member with the same name, write `self.x = x`."),
-            ("in let expression: expected 'in'", "",
-                "the body after `=>` is one expression. If it needs statements, write `is ... si` and `return`: "
-                "`f(x: int) -> int is let y = x * 2; return y + 1 si`."),
             ("no overload found for 'init(string)', tried 'int.", "",
                 "`parse[int](text)` reads a number from text. It gives an `int?`, which is null if the text isn't a number: "
                 "`if let n = parse[int](text) then ... fi`."),
