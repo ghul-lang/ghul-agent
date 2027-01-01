@@ -81,7 +81,7 @@ ghul-agent --write src "Add a comment to each function in src/clock.ghul"
 | `--images` | send pictures to the model. Use it only if the model accepts images |
 | `--thinking` | show the model's thinking |
 | `--thinking-tokens <n>` | set a thinking budget for each response, in tokens. Some services reject this |
-| `--max-output <n>` | set the most tokens that a response can have, including its thinking. The default is 16000 |
+| `--max-output <n>` | set the most tokens that a response can have, including its thinking. The default is 16000. If a response reaches this with only thinking, the agent asks once more |
 | `--adaptive-thinking` | let the model decide how much it thinks. The newest Claude models need this instead of a budget |
 | `--effort <level>` | set the effort, such as `medium` |
 | `--cache-prompt` | ask the service to cache the prompt, so that the next request costs less |
