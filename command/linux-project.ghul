@@ -302,7 +302,7 @@ class LINUX_PROJECT(files: LINUX_FILES): Agent.Analyzer, Agent.Runner, Agent.Eva
 
         rules.add("--sandbox")
 
-        for path in ["/usr", "/lib", "/lib64", "/bin", "/etc/ld.so.cache", "/dev/urandom", "/dev/random", "/dev/zero", "/proc/stat"] do
+        for path in ["/usr", "/lib", "/lib64", "/bin", "/etc/ld.so.cache", "/dev/urandom", "/dev/random", "/dev/zero", "/proc/stat", "/proc/self/maps"] do
             rules.add(SANDBOX.read(path))
         od
 
