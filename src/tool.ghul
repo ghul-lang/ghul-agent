@@ -119,11 +119,11 @@ namespace Agent is
         has_merged_arguments(parameters: PARAMETER[]) -> bool is
             for p in parameters do
                 if let value = Json.get(_values, p.name), text = Json.as_string(value) then
-                    if p.is_path /\ text |> any(c => c < ' ') then
+                    if p.is_path /\ (text |> any(c => c < ' ') \/ parameters |> any(other => text.contains("\" {other.name}="))) then
                         return true
                     fi
 
-                    if parameters |> any(other => text.contains("\">\n{other.name}\">")) then
+                    if parameters |> any(other => text.contains("\">\n{other.name}\">") \/ text.contains("<arg_key>{other.name}</arg_key>")) then
                         return true
                     fi
                 fi

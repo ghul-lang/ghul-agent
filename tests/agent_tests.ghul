@@ -34,10 +34,10 @@ si
 @test()
 a_turn_does_not_go_on_forever() is
     let test_project = use TEST_PROJECT()
-    let model = SIMULATED_MODEL([called("t{i}", "list_files", "{{}}") for i in 1::40])
+    let model = SIMULATED_MODEL([called("t{i}", "list_files", "{{}}") for i in 1::120])
 
-    assert reason_of(agent_for(test_project, model, RECORDING_DISPLAY()).run_turn("go").result).contains("25 requests")
-    assert model.requests.count == 25
+    assert reason_of(agent_for(test_project, model, RECORDING_DISPLAY()).run_turn("go").result).contains("100 requests")
+    assert model.requests.count == 100
 
     let failing = SIMULATED_MODEL([called("t{i}", "nothing", "{{}}") for i in 1::40])
 
@@ -197,6 +197,8 @@ merged_arguments_are_found_in_every_argument() is
     assert is_merged(MERGED)
     assert is_merged("{{\"path\":\"a.ghul.new\\\">\\nplaceholder\",\"new_text\":\"x\"}}")
     assert is_merged("{{\"path\":\"a.ghul\",\"old_text\":\"a\\\">\\nnew_text\\\">\\nb\",\"new_text\":\"b\"}}")
+    assert is_merged("{{\"path\":\"a.ghul\\\" old_text=124 new_text=40\"}}")
+    assert is_merged("{{\"path\":\"a.ghul\",\"old_text\":\"a\\n<arg_key>new_text</arg_key>\\n<arg_value>b\",\"new_text\":\"b\"}}")
     assert !is_merged("{{\"path\":\"a.html\",\"old_text\":\"<p class=\\\"a\\\">\\ntext\",\"new_text\":\"\"}}")
 si
 

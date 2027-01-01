@@ -67,7 +67,7 @@ namespace Agent is
             _failures = MAP[(tool: string, arguments: string), int]()
             usage = USAGE(0L, 0L, 0L, 0L)
             max_output_tokens = 16_000
-            max_requests = 25
+            max_requests = 100
         si
 
         /// Tells the model something with the next request, such as that you changed a file.
