@@ -89,12 +89,19 @@ namespace Agent is
                 null
             fi
 
-        /// The message in an API error, or null.
+        /// The message in an API error, or null. If OpenRouter's message only says that the provider returned an error, this is the provider's.
         ///
         /// - report: the JSON object that it sent
         error_text(report: Value) -> string? static =>
             if Json.as_object(report)? then
-                if let error = Json.get(report, "error") then text_of(error, "message") ?? Json.as_string(error) else null fi
+                if let error = Json.get(report, "error") then
+                    let message = text_of(error, "message") ?? Json.as_string(error)
+                    let original = if let m = Json.get(report, "metadata") then text_of(m, "raw") else null fi
+
+                    if message? /\ message =~ "Provider returned error" then original ?? message else message fi
+                else
+                    null
+                fi
             else
                 null
             fi

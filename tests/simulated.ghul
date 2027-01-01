@@ -13,9 +13,19 @@ class SIMULATED_TRANSPORT(responses: (status: int, text: string)[], size: int): 
     // Called before each piece is read.
     on_read: () -> void public
 
+    // What each response asks for.
+    retry_after: int? public
+
     init(..) is
         requests = LIST[Value]()
+        retry_after = 0
         on_read = () is si
+    si
+
+    // Starts again with other responses.
+    replace(responses: (status: int, text: string)[]) is
+        _responses = responses
+        requests.clear()
     si
 
     send(request: string) -> Future[Result[Agent.TransportResponse, IO.Error]] is
@@ -28,11 +38,11 @@ class SIMULATED_TRANSPORT(responses: (status: int, text: string)[], size: int): 
         let response = _responses[requests.count - 1]
         let bytes = Text.Encoding.utf8.get_bytes(response.text)
 
-        return Future.from_result[Result[Agent.TransportResponse, IO.Error]](Result.OK(SIMULATED_RESPONSE(response.status, bytes, _size, on_read)))
+        return Future.from_result[Result[Agent.TransportResponse, IO.Error]](Result.OK(SIMULATED_RESPONSE(response.status, retry_after, bytes, _size, on_read)))
     si
 si
 
-class SIMULATED_RESPONSE(status: int public, bytes: ARRAY[ubyte], size: int, on_read: () -> void): Agent.TransportResponse is
+class SIMULATED_RESPONSE(status: int public, retry_after: int? public, bytes: ARRAY[ubyte], size: int, on_read: () -> void): Agent.TransportResponse is
     _bytes
     _size
     _on_read

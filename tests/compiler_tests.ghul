@@ -377,7 +377,7 @@ png_of(width: int, height: int) -> ubyte[] =>
 @test()
 evaluates_code() is
     let evaluate = (result: Agent.RUN_RESULT, png: ubyte[]?) =>
-        Agent.EVALUATE(SIMULATED_EVALUATOR(Agent.Evaluation.RAN(result, png)), true).run_with_picture(Agent.ARGUMENTS(Json.parse("{{\"code\":\"a\"}}"))).result
+        Agent.EVALUATE(SIMULATED_EVALUATOR(Agent.Evaluation.RAN(result, png, [])), true).run_with_picture(Agent.ARGUMENTS(Json.parse("{{\"code\":\"a\"}}"))).result
     let ran = (output: string) => Agent.RUN_RESULT(output, "", 0, false)
 
     assert evaluate(ran("\u000242\n"), null).text =~ "The value is:\n42"
@@ -435,7 +435,7 @@ writes_the_manifest_for_evaluated_code() is
 
     assert written =~
         "{{\"name\":\"evaluate\",\"kind\":\"program\",\"targets\":[\"native\"],"
-        "\"sources\":[\"../../home/a/project/src/**/*.ghul\",\"evaluate.ghul\"],\"options\":{{\"define\":[\"b\"]}},"
+        "\"sources\":[\"../../home/a/project/src/**/*.ghul\",\"evaluate.ghul\",\"helper.ghul\"],\"options\":{{\"define\":[\"b\"]}},"
         "\"native\":{{\"link\":[\"../../home/a/project/c.o\",\"/d.o\"],\"link-mode\":\"dynamic\"}},"
         "\"dependencies\":{{\"e\":{{\"path\":\"../../home/a/project/..\"}},\"f\":{{\"version\":\"1.0.0\"}}}},"
         "\"diagnostics\":{{\"suppress\":[\"g\",\"top-level-statements-not-run\"]}}}}"

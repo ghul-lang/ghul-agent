@@ -1,0 +1,11 @@
+namespace Agent is
+    /// What a program did to a file in a copy of the project.
+    ///
+    /// - path: the file, from the project's directory
+    /// - before: what was in the file when it was copied, or null if the program made the file
+    /// - after: what the program left in it, or null if the program deleted the file
+    class CHANGED_FILE(path: string public, before: ubyte[]? public, after: ubyte[]? public) is
+        /// Why the change can't be made, or null. `after` isn't used then.
+        problem: string? public
+    si
+si

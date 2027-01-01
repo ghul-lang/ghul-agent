@@ -12,6 +12,9 @@ namespace Agent is
         /// The maximum size of a file that can be read, in bytes.
         MAX_FILE_BYTES: int static => 1_000_000
 
+        /// The maximum number of files that `apply` changes.
+        MAX_CHANGED_FILES: int static => 50
+
         _files
         _display
 
@@ -46,9 +49,19 @@ namespace Agent is
         /// The text of a file.
         ///
         /// Throws a `ToolException` if the file can't be read, is too long, or isn't UTF-8 text.
-        read(path: string) -> string is
-            let bytes = _files.read(path)
+        read(path: string) -> string => _text_of(path, _files.read(path))
 
+        /// Whether there is a file that can be read as text.
+        has(path: string) -> bool is
+            try
+                read(path)
+                return true
+            catch _: ToolException
+                return false
+            yrt
+        si
+
+        _text_of(path: string, bytes: ubyte[]) -> string is
             if bytes.count > MAX_FILE_BYTES then
                 throw ToolException("{path} is too long: it has {bytes.count} bytes")
             fi
@@ -142,6 +155,51 @@ namespace Agent is
             _created.remove(path)
             _records.add(_UNDO_RECORD(path, before, null))
             _display.show_change(FILE_CHANGE(path, _decode(before), null))
+        si
+
+        /// Makes the changes that a program made in a copy of the project. It makes all of them, or none if it can't make one.
+        ///
+        /// Throws a `ToolException` that says which one it can't make.
+        apply(changes: CHANGED_FILE[]) is
+            if changes.count > MAX_CHANGED_FILES then
+                throw ToolException("there are {changes.count} changed files, and the maximum is {MAX_CHANGED_FILES}")
+            fi
+
+            for change in changes do
+                _check(change)
+            od
+
+            for change in changes do
+                if let after = change.after then
+                    if change.before? then write(change.path, _decode(after)) else create(change.path, _decode(after)) fi
+                else
+                    delete(change.path)
+                fi
+            od
+        si
+
+        _check(change: CHANGED_FILE) is
+            let path = change.path
+
+            if let problem = change.problem then
+                throw ToolException(problem)
+            fi
+
+            if let after = change.after then
+                _text_of(path, after)
+            elif !_created.contains(path) then
+                throw ToolException("you didn't make {path}, so you can't delete or rename it")
+            fi
+
+            _files.check_can_write(path)
+
+            if let before = change.before then
+                _text_of(path, before)
+
+                if !_equals(_files.read(path), before) then
+                    throw ToolException("{path} was changed while the code ran")
+                fi
+            fi
         si
 
         /// Puts back the files that the last turn changed. A file that was changed again since then is left as it is, and so is

@@ -200,6 +200,10 @@ class LINUX_FILES: Agent.Files is
         _or_throw(_unlink(directory.number, name, 0), path)
     si
 
+    check_can_write(path: string) is
+        _directories.resolve_for_writing(_resolve_links(path))
+    si
+
     // For tests only: opens a path that was resolved before.
     open_for_testing(resolved: RESOLVED_PATH) => _open(resolved, 0L, resolved.components |> join("/")).dispose()
 
@@ -336,7 +340,7 @@ class LINUX_FILES: Agent.Files is
 
     _error_message(code: int, path: string) -> string =>
         case code
-        when NOT_FOUND then "{path} doesn't exist"
+        when NOT_FOUND then _directories.not_found(path)
         when ALREADY_EXISTS then "{path} exists already. To change it, use edit_file"
         when OUTSIDE_ROOT then "{path} leaves the folder that it's in"
         when SYMBOLIC_LINK then "{path} is a link that can't be used"

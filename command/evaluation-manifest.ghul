@@ -6,6 +6,9 @@ class EVALUATION_MANIFEST is
     /// The file with the code.
     SOURCE: string static => "evaluate.ghul"
 
+    /// The file with the functions that the code can use besides the project's.
+    HELPER: string static => "helper.ghul"
+
     /// The name of the program.
     PROGRAM: string static => "evaluate"
 
@@ -25,7 +28,7 @@ class EVALUATION_MANIFEST is
         Json.set(result, "name", Json.of(PROGRAM))
         Json.set(result, "kind", Json.of("program"))
         Json.set(result, "targets", Json.array([Json.of("native")]))
-        Json.set(result, "sources", Json.array(moved_all(Json.get(from, "sources")) ++ [Json.of(SOURCE)] |> list()))
+        Json.set(result, "sources", Json.array(moved_all(Json.get(from, "sources")) ++ [Json.of(SOURCE), Json.of(HELPER)] |> list()))
 
         for (key, value) in _members(from) do
             case key

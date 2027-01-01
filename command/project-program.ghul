@@ -1,0 +1,98 @@
+use default
+
+/// The function with which evaluated code runs the project's program. The program runs in the code's own sandbox.
+class PROJECT_PROGRAM is
+    NAME: string static => Agent.PROGRAM_FUNCTION.NAME
+    FUNCTION: string static => "AgentFunctions.{NAME}"
+
+    /// The environment variable with the program's path.
+    VARIABLE: string static => "GHUL_AGENT_PROGRAM"
+
+    init() is si
+
+    /// The source file with the function.
+    ///
+    /// `Process.start` makes a process group for each program. The sandbox doesn't allow that, so that everything that the code starts can be
+    /// terminated with it. So this calls `posix_spawn`, which leaves the program in the code's group.
+    SOURCE: string static => [
+        "namespace AgentFunctions is",
+        "    use default",
+        "",
+        "    {NAME}(input: string, arguments: string[]) -> (output: string, exit_status: int) => PROGRAM.run(input, arguments)",
+        "",
+        "    class PROGRAM is",
+        "        @extern(\"libc\", \"posix_spawn_file_actions_init\")",
+        "        init_actions(actions: ARRAY[ubyte]) -> int static",
+        "",
+        "        @extern(\"libc\", \"posix_spawn_file_actions_destroy\")",
+        "        destroy_actions(actions: ARRAY[ubyte]) -> int static",
+        "",
+        "        @extern(\"libc\", \"posix_spawn_file_actions_addopen\")",
+        "        add_open(actions: ARRAY[ubyte], fd: int, path: string, flags: int, mode: uint) -> int static",
+        "",
+        "        @extern(\"libc\", \"posix_spawn_file_actions_adddup2\")",
+        "        add_dup2(actions: ARRAY[ubyte], fd: int, to: int) -> int static",
+        "",
+        "        @extern(\"libc\", \"posix_spawn\")",
+        "        spawn(pid: int ref, path: string, actions: ARRAY[ubyte], attributes: word, arguments: word, environment: word) -> int static",
+        "",
+        "        @extern(\"libc\", \"waitpid\")",
+        "        wait_for(pid: int, status: int ref, options: int) -> int static",
+        "",
+        "        @extern(\"libc\", \"strdup\")",
+        "        copy_text(text: string) -> word static",
+        "",
+        "        @extern(\"libc\", \"free\")",
+        "        free(memory: word) static",
+        "",
+        "        init() is si",
+        "",
+        "        run(input: string, arguments: string[]) -> (output: string, exit_status: int) static is",
+        "            let program = Ghul.environment()[\"{VARIABLE}\"]",
+        "",
+        "            if !program? then",
+        "                throw Ghul.Exception(\"the project doesn't have a program that can run here\")",
+        "            fi",
+        "",
+        "            let directory = Ghul.environment()[\"TMPDIR\"] ?? \"/tmp\"",
+        "            let input_path = \"{{directory}}/program-input\"",
+        "            let output_path = \"{{directory}}/program-output\"",
+        "            let actions = repeat(0ub, 512) |> ARRAY()",
+        "            let argv = c_strings([program] ++ arguments)",
+        "            let envp = c_strings(Ghul.environment() |> map(v => \"{{v.key}}={{v.value}}\"))",
+        "",
+        "            IO.File.write_all_text(input_path, input)",
+        "            init_actions(actions)",
+        "            add_open(actions, 0, input_path, 0, 0u)",
+        "            // O_WRONLY, O_CREAT, O_TRUNC and O_APPEND, for the owner only.",
+        "            add_open(actions, 1, output_path, 1601, 384u)",
+        "            add_dup2(actions, 1, 2)",
+        "",
+        "            let pid: int mut = 0",
+        "            let failure = spawn(pid ref, program, actions, 0w, Ghul.Interop.elements(argv), Ghul.Interop.elements(envp))",
+        "",
+        "            destroy_actions(actions)",
+        "            argv |> filter(m => m != 0w) |> each(m => free(m))",
+        "            envp |> filter(m => m != 0w) |> each(m => free(m))",
+        "",
+        "            if failure != 0 then",
+        "                throw Ghul.Exception(\"the program didn't start: error {{failure}}\")",
+        "            fi",
+        "",
+        "            let status: int mut = 0",
+        "",
+        "            wait_for(pid, status ref, 0)",
+        "",
+        "            let signal = status & 127",
+        "            let exit_status = if signal == 0 then (status >> 8) & 255 else 128 + signal fi",
+        "",
+        "            return (output = IO.File.read_all_text(output_path), exit_status = exit_status)",
+        "        si",
+        "",
+        "        // The texts for C, with a null at the end.",
+        "        c_strings(texts: string{{}}) -> ARRAY[word] static => ((texts |> map(t => copy_text(t))) ++ [0w]) |> ARRAY()",
+        "    si",
+        "si",
+        ""
+    ] |> join("\n")
+si

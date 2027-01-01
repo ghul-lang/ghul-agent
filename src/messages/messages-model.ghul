@@ -32,25 +32,93 @@ namespace Agent is
         /// Whether the model accepts images. If not, it only gets the text of a tool result that has a picture.
         accepts_images: bool public
 
+        /// Called when the service is busy, before the model waits and sends the request again. Its argument is the number of seconds.
+        on_busy: (int) -> void public
+
+        init(..) is
+            on_busy = (seconds: int) is si
+        si
+
+        // How often a request is sent if the service is busy, and how long to wait the first time if the service doesn't say. The time doubles each time.
+        MAX_ATTEMPTS: int static => 5
+        FIRST_WAIT_SECONDS: int static => 2
+
+        // If the service asks for a longer wait, the user has to decide.
+        MAX_WAIT_SECONDS: int static => 60
+
         send(request: REQUEST) -> Future[ResponseStream] is
-            let sent = await _transport.send(MessagesWriter.write(self, request))
+            let body = MessagesWriter.write(self, request)
+            let usual_wait mut = FIRST_WAIT_SECONDS
+            let attempts mut = 0
 
-            if let failed: Result.ERROR[TransportResponse, IO.Error] = sent then
-                throw AgentException("the model can't be reached: {failed.error}")
-            fi
+            do
+                let sent = await _transport.send(body)
 
-            let response = sent!
+                if let failed: Result.ERROR[TransportResponse, IO.Error] = sent then
+                    throw AgentException("the model can't be reached: {failed.error}")
+                fi
 
-            if response.status != 200 then
+                let response = sent!
+
+                if response.status == 200 then
+                    return MESSAGES_STREAM(response)
+                fi
+
+                let status = response.status
+                let header = response.retry_after
                 let report = await _read_all(response)
+                let reason = _message_in(report) ?? "status {status}"
+                let asked = header ?? _wait_in(report)
 
                 response.dispose()
+                attempts = attempts + 1
 
-                throw AgentException("the model's service refused the request: {_message_in(report) ?? "status {response.status}"}")
-            fi
+                if !_is_busy(status) then
+                    throw AgentException("the model's service refused the request: {reason}")
+                fi
 
-            return MESSAGES_STREAM(response)
+                let seconds = Ghul.Math.max(0, asked ?? usual_wait)
+
+                if seconds > MAX_WAIT_SECONDS then
+                    throw AgentException("the model's service is busy, and asks you to wait {_duration(seconds)}. It reports: {reason}")
+                elif attempts == MAX_ATTEMPTS then
+                    throw AgentException("the model's service is still busy after {attempts} attempts. Try again later. It reports: {reason}")
+                fi
+
+                on_busy(seconds)
+                await Concurrency.sleep(seconds * 1000)
+                usual_wait = usual_wait * 2
+            od
         si
+
+        // OpenRouter also has the number of seconds in its report, which gets here if the headers don't.
+        _wait_in(report: string) -> int? static is
+            try
+                let value = Json.parse(report)
+
+                if Json.as_object(value)? then
+                    if let details = Json.get(value, "metadata") then
+                        if Json.as_object(details)? then
+                            if let value = Json.get(details, "retry_after_seconds"), seconds = Json.as_long(value) then
+                                return int(Ghul.Math.min(seconds, 1_000_000L))
+                            fi
+                        fi
+                    fi
+                fi
+            catch e: Json.ParseException
+            yrt
+
+            return null
+        si
+
+        // Whether a later request can succeed: too many requests, a service that isn't available, or Anthropic's status for one that is overloaded.
+        _is_busy(status: int) -> bool static => status == 429 \/ status == 503 \/ status == 529
+
+        _duration(seconds: int) -> string static =>
+            if seconds < 120 then "{seconds} seconds"
+            elif seconds < 7200 then "{(seconds + 59) / 60} minutes"
+            else "{(seconds - 1) / 3600 + 1} hours"
+            fi
 
         _read_all(response: TransportResponse) -> Future[string] is
             let bytes = LIST[ubyte]()

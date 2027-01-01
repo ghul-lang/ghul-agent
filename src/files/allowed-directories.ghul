@@ -43,6 +43,11 @@ namespace Agent is
             return if path.starts_with("/") then "/{names |> join("/")}" else _join(project, names) fi
         si
 
+        /// What to tell the model about a path where there isn't anything.
+        ///
+        /// - path: the path, as the model gave it
+        not_found(path: string) -> string => "{path} doesn't exist. The folders that you can read are: {_shown([project] ++ readable ++ writable)}"
+
         /// Where a file or directory that can be read is.
         ///
         /// - path: an absolute path without symbolic links

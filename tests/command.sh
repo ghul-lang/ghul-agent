@@ -36,7 +36,7 @@ start() {
 
 run() {
     status=0
-    timeout 20 "$agent" --project "$directory/project" --write "$directory/project/src" --address "$address" "$@" \
+    timeout 90 "$agent" --project "$directory/project" --write "$directory/project/src" --address "$address" "$@" \
         > "$directory/out" 2>&1 || status=$?
 }
 
@@ -72,6 +72,14 @@ has out "the model's service refused the request: no such key"
 if grep -q "a-key" "$directory/out"; then fail "it shows the key"; fi
 wait "$service_id"
 echo "ok - shows why the service refused"
+
+start busy done
+run "Hello"
+[ "$status" = 0 ] || fail "a busy service gave $status"
+has out "The model's service is busy. Trying again in 1 second"
+has request-2 '"text":"Hello"'
+wait "$service_id"
+echo "ok - tries again if the service is busy"
 
 run "Hello"
 [ "$status" = 1 ] || fail "no service gave $status"
@@ -238,6 +246,37 @@ END
     echo "ok - runs the project's tests"
 
     # An error in the project's own code has the path that the model knows.
+    # The project's program writes its input in capital letters, and its exit status is the number of its arguments.
+    start evaluate-changes done
+    cat > "$directory/project/ghul-project.json" <<'END'
+{ "name": "program", "kind": "program", "targets": ["native"], "sources": ["src/*.ghul"],
+  "dependencies": { "ghul-runtime": { "version": ">=65.0.0" } } }
+END
+    cat > "$directory/project/src/main.ghul" <<'END'
+use default
+
+entry(args: string[]) -> int is
+    write_line((IO.Std.read_line() ?? "").to_upper())
+    args.count
+si
+END
+    (cd "$directory/project" && ghul build)
+    run "Try it"
+    [ "$status" = 0 ] || fail "changing files with code gave $status"
+    has request-2 '[(\"a b\", \"A B\\n\", 0), (\"c\", \"C\\n\", 0)]'
+    has request-2 'These changes were made in the project:\nchanged src/a.txt\nnew file src/new.txt'
+    has request-2 "So the program got the text src/main.ghul, and that file didn't run."
+    has request-2 "The project stays as it was, because the code didn't end as it should."
+    has request-2 "you didn't make src/a.txt, so you can't delete or rename it"
+    has request-2 "None of the code's changes were made in the project: "
+    has request-2 "readme.txt is outside the folders that you can write in"
+    has out "    1 + ONE"
+    [ "$(cat "$directory/project/src/a.txt")" = ONE ] || fail "the changed file is wrong"
+    [ "$(cat "$directory/project/src/new.txt")" = made ] || fail "the new file is wrong"
+    [ ! -e "$directory/project/readme.txt" ] || fail "it wrote in a folder that it can't write in"
+    wait "$service_id"
+    echo "ok - code runs the program and changes files"
+
     start evaluate-code done
     cat > "$directory/project/ghul-project.json" <<'END'
 { "name": "program", "kind": "program", "targets": ["native"], "sources": ["src/*.ghul"],

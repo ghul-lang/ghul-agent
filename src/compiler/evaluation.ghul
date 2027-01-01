@@ -7,8 +7,9 @@ namespace Agent is
         /// It didn't compile. `report` is what the compiler reports.
         REJECTED(report: string);
 
-        /// It ran. `png` is the PNG file of its value, if that is a picture.
-        RAN(result: RUN_RESULT, png: ubyte[]?);
+        /// It ran. `png` is the PNG file of its value, if that is a picture. `changes` are those that it made in its copy of the
+        /// project. They aren't made in the project if it failed.
+        RAN(result: RUN_RESULT, png: ubyte[]?, changes: CHANGED_FILE[]);
     si
 
     /// Runs code that isn't in the project, with the project's definitions. The model decides what the code does, so it has to run in a
@@ -16,6 +17,10 @@ namespace Agent is
     trait Evaluator open is
         /// The sandbox's restrictions, for the model. It can be a few sentences.
         restrictions: string
+
+        /// What the code can do besides using the project's definitions, and its restrictions, for the model. This is for a class that is a
+        /// `Runner` too, with other restrictions for a program.
+        about_code: string => restrictions
 
         /// Compiles the project together with an `EVALUATION_SOURCE`, and runs that instead of the project's program.
         ///
@@ -184,7 +189,9 @@ namespace Agent is
     ///
     /// - evaluator: how
     /// - accepts_images: whether the model gets a picture, or only its size
-    class EVALUATE(evaluator: Evaluator, accepts_images: bool): Tool is
+    /// - files: where the changes that the code makes go, or null if it can't make any
+    /// - compiler: checks the project after a change, or null
+    class EVALUATE(evaluator: Evaluator, accepts_images: bool, files: TEXT_FILES?, compiler: COMPILER?): Tool is
         // How the compiler starts its message about a name that doesn't exist. The name and a quote follow.
         NOT_FOUND: string static => "symbol not found: '"
 
@@ -193,6 +200,8 @@ namespace Agent is
 
         _evaluator
         _accepts_images
+        _files
+        _compiler
 
         // The names that earlier calls defined or imported.
         _earlier: SET[string]
@@ -201,11 +210,11 @@ namespace Agent is
         is_cancellable: bool => true
         description: string =>
             "Compiles and runs a few lines of ghūl that can use everything in the project, and gives what they write and the value of the "
-            "last line. The project's own program doesn't run. The project's files are included as they are now, so call the project's own "
+            "last line. The project's own program only runs if the code runs it. The project's files are included as they are now, so call the project's own "
             "functions. Don't copy them into the code, because that tests the copy and not the project. Every call starts afresh: it doesn't "
             "have the variables, functions and `use` lines that you wrote in earlier calls, so write those again if you need them. Use it to try one function with "
             "arguments that you choose, instead of changing the program for a test. {_about_pictures} Functions inside other functions, and functions with types "
-            "left out, can't be used from here. {_evaluator.restrictions}"
+            "left out, can't be used from here. {_evaluator.about_code}"
 
         _about_pictures: string =>
             if _accepts_images then
@@ -224,6 +233,10 @@ namespace Agent is
 
         init(..) is
             _earlier = SET[string]()
+        si
+
+        init(evaluator: Evaluator, accepts_images: bool) is
+            self.init(evaluator, accepts_images, null, null)
         si
 
         run(arguments: ARGUMENTS) -> Future[string] is
@@ -246,8 +259,38 @@ namespace Agent is
                 case evaluation
                 when rejected: Evaluation.REJECTED then
                     throw ToolException("it doesn't compile, so nothing ran:\n{rejected.report}{_about_types(code)}{_about_missing(rejected.report, earlier)}")
-                when ran: Evaluation.RAN then _result(ran.result, ran.png)
+                when ran: Evaluation.RAN then
+                    let result = _result(ran.result, ran.png)
+
+                    result.text = "{result.text}{await PROGRAM_FUNCTION.notes(code, _files, _compiler)}"
+
+                    if ran.changes.count > 0 /\ _files? then
+                        result.text = "{result.text}\n{await _change(_files, ran.result, ran.changes)}"
+                    fi
+
+                    result
                 esac
+        si
+
+        // Makes the changes in the project. Returns what they are.
+        _change(files: TEXT_FILES, ran: RUN_RESULT, changes: CHANGED_FILE[]) -> Future[string] is
+            if ran.is_stopped \/ ran.is_timed_out \/ ran.exit_code != 0 then
+                return "The project stays as it was, because the code didn't end as it should."
+            fi
+
+            try
+                files.apply(changes)
+            catch e: ToolException
+                return "None of the code's changes were made in the project: {e.message}"
+            yrt
+
+            let lines =
+                changes |> map(c => "\n{if !c.before? then "new file" elif !c.after? then "deleted" else "changed" fi} {c.path}") |> string()
+
+            let source = changes |> find(c => c.path.ends_with(".ghul"))
+            let report = if source? then await CHECK.report_after_change(source.path, !source.after?, _compiler) else "" fi
+
+            return "These changes were made in the project:{lines}{report}"
         si
 
         // What to add if the code defines a type, because the compiler's messages don't say why it can't.

@@ -122,6 +122,14 @@ With the tool `evaluate`, the model can try one function without changing your p
 `time_text(65)` to see the text for 65 minutes. The agent compiles the code together with your project's files, and runs it
 instead of your program. Each call starts afresh, so the model can't use a variable from an earlier call.
 
+The code can run your program with `run(input, arguments)`, which returns the program's output and exit status. So the model
+can try many inputs in one call. You can't call this `run` from your program.
+
+The code can also change your files, for example to replace a name in all of them. It works on a copy of your project. If it
+ends without an error, the agent checks its changes and makes them in your project. You see them as you see the model's other
+changes, and you can undo them with `/undo`. If the agent can't make one of the changes, it doesn't make any of them. The code can't
+delete a file unless the model made that file. If your project has more than 2,000 files or 16 MB, the code can only read it.
+
 If the value is a picture, such as a `Raster.IMAGE` from [ghul-raster](https://github.com/ghul-lang/ghul-raster), the model
 gets the picture. Any type that implements `Ghul.Renderable` and has a PNG image works in the same way. The model only gets
 pictures if you use `--images`, and otherwise it gets the picture's size.
@@ -172,7 +180,8 @@ runs in one too. The sandbox uses Landlock and seccomp:
 
 - It can't create a socket, so it can't use the network.
 - It can only read files in the project that aren't hidden, and the system's own programs and libraries.
-- It can only write files in a temporary directory, which is deleted when the agent exits.
+- It can only write files in temporary directories, which are deleted when the agent exits. Evaluated code works on a copy of your
+  project, and that copy is in one of them.
 - It can't read your environment variables, or send signals to processes outside the sandbox.
 - It has a memory limit of 256 MB, and a timeout of 10 seconds, or 60 seconds for the tests.
 
@@ -217,7 +226,7 @@ runs on:
 | `Agent.Display` | shows the response, the tool calls and the changes |
 | `Agent.Analyzer` | starts the compiler, and passes requests to it. You need it only for the tools that use the compiler |
 | `Agent.Runner` | compiles the project and runs its program. You need it only for the tools `run` and `test` |
-| `Agent.Evaluator` | compiles the project with an extra file, which `Agent.EVALUATION_SOURCE` writes, and runs that. You need it only for the tool `evaluate` |
+| `Agent.Evaluator` | compiles the project with an extra file, which `Agent.EVALUATION_SOURCE` writes, and runs that in a copy of the project. It also returns what the code changed there. You need it only for the tool `evaluate` |
 
 The library has a display, a system prompt and a prompt loop for a program that runs in a terminal:
 

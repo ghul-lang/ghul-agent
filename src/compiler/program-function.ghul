@@ -1,0 +1,109 @@
+namespace Agent is
+    use default
+    use Concurrency.Future
+
+    /// The function with which evaluated code runs the project's program. An `Evaluator` has to give the code this function:
+    ///
+    ///     run(input: string, arguments: string[]) -> (output: string, exit_status: int)
+    class PROGRAM_FUNCTION is
+        NAME: string static => "run"
+
+        init() is si
+
+        /// What the function does, for the model.
+        ///
+        /// - shown: a pipe stage that shows the rows of the example, such as `table()`
+        description(shown: string) -> string static =>
+            "`{NAME}(input, arguments)` does what the tool `run` does, and returns the program's `output` and `exit_status`, so you can try many "
+            "inputs in one call. For example: `[\"1 2\", \"x\"] |> map(i => (i, {NAME}(i, []).output)) |> {shown}`."
+
+        /// Whether code has a call of a function with the name. That can be the project's own function.
+        is_used(code: string) -> bool static => _next_call(code, 0) >= 0
+
+        // Returns where the next call of a function with the name starts, or -1. A method's call, as in `form.run()`, isn't one.
+        _next_call(code: string, from: int) -> int static is
+            let call = "{NAME}("
+            let at mut = code.index_of(call, from)
+
+            while at > 0 /\ (code[at - 1] == '.' \/ _is_in_name(code[at - 1])) do
+                at = code.index_of(call, at + 1)
+            od
+
+            return at
+        si
+
+        /// What to add to the result of code that uses the function in a way that it isn't meant to be used. It is empty if there isn't anything.
+        ///
+        /// - files: the project's files, or null
+        /// - compiler: null if there isn't one
+        notes(code: string, files: TEXT_FILES?, compiler: COMPILER?) -> Future[string] static is
+            if !is_used(code) then
+                return ""
+            fi
+
+            if let own = await _hidden_by(compiler) then
+                return "\nThe project has its own `{own}`, which hides the function `{NAME}` that runs the program. So the code called the project's."
+            fi
+
+            if let name = _source_file_in(code, files) then
+                return "\nThe first argument of `{NAME}` is what the program reads. So the program got the text {name}, and that file didn't run."
+            fi
+
+            return ""
+        si
+
+        _is_in_name(c: char) -> bool static => c == '_' \/ (c >= '0' /\ c <= '9') \/ (c >= 'A' /\ c <= 'Z') \/ (c >= 'a' /\ c <= 'z')
+
+        // The project's function with the same name and parameters.
+        _hidden_by(compiler: COMPILER?) -> Future[string?] static is
+            if !compiler? then
+                return null
+            fi
+
+            try
+                for found in await compiler.find_symbols(NAME) do
+                    if found.name =~ NAME /\ found.owner =~ "" /\ found.location.path !~ "" /\ _has_same_parameters(found.signature) then
+                        return found.signature
+                    fi
+                od
+            catch _: ToolException
+                // The code has run all the same.
+            yrt
+
+            return null
+        si
+
+        _has_same_parameters(signature: string) -> bool static is
+            let start = signature.index_of('(')
+            let end = signature.index_of(')')
+
+            if start != NAME.length \/ end < start then
+                return false
+            fi
+
+            let types = signature.substring(start + 1, end - start - 1).split(',') |> map(p => p.substring(p.index_of(':') + 1).trim()) |> join(" ")
+
+            return types =~ "string string[]"
+        si
+
+        // The source file that a call in the code has as its first argument.
+        _source_file_in(code: string, files: TEXT_FILES?) -> string? static is
+            let call = "{NAME}(\""
+            let at mut = _next_call(code, 0)
+
+            while at >= 0 do
+                let start = at + call.length
+                let end = if code.substring(at).starts_with(call) then code.index_of('"', start) else -1 fi
+                let name = if end < 0 then "" else code.substring(start, end - start) fi
+
+                if files? /\ name.ends_with(".ghul") /\ (files.has(name) \/ files.has("src/{name}")) then
+                    return name
+                fi
+
+                at = _next_call(code, at + 1)
+            od
+
+            return null
+        si
+    si
+si
