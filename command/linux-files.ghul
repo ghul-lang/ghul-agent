@@ -200,6 +200,10 @@ class LINUX_FILES: Agent.Files is
         _or_throw(_unlink(directory.number, name, 0), path)
     si
 
+    check_can_write(path: string) is
+        _directories.resolve_for_writing(_resolve_links(path))
+    si
+
     // For tests only: opens a path that was resolved before.
     open_for_testing(resolved: RESOLVED_PATH) => _open(resolved, 0L, resolved.components |> join("/")).dispose()
 

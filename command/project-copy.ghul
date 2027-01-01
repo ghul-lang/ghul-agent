@@ -1,0 +1,112 @@
+use default
+use Agent.ToolException
+
+/// A copy of the project's files, for a program that can change them. It leaves out hidden files, and the directories called `out`, which
+/// have what the compiler made.
+///
+/// - files: the files that the agent can use
+/// - directory: an empty directory for the copy. It is deleted with this
+class PROJECT_COPY(files: LINUX_FILES, directory: string public): Ghul.Disposable is
+    OUTPUT: string static => "out"
+
+    // The limits for a copy.
+    MAX_FILES: int static => 2_000
+    MAX_BYTES: long static => 16_000_000L
+
+    // What was copied, by the path from the project's directory.
+    _copied: MAP[string, ubyte[]]
+
+    /// Whether the project isn't too large to copy. If it is, the directory doesn't have all of it, and can't be used.
+    is_whole: bool
+
+    init(..) is
+        _copied = MAP[string, ubyte[]]()
+
+        let count mut = 0
+        let size mut = 0L
+
+        for path in _list(files) do
+            count = count + 1
+            size = size + IO.FileInfo("{files.project}/{path}").length
+
+            if count > MAX_FILES \/ size > MAX_BYTES then
+                return
+            fi
+
+            let bytes = try_read(files, path)
+
+            // The project's programs can't read it either, for example because it is a link to a file outside.
+            if !bytes? then
+                continue
+            fi
+
+            let to = "{directory}/{path}"
+
+            IO.Directory.create_directory(IO.Path.get_directory_name(to) ?? directory)
+            IO.File.write_all_bytes(to, bytes |> ARRAY())
+            _copied[path] = bytes
+        od
+
+        is_whole = true
+    si
+
+    try_read(files: LINUX_FILES, path: string) -> ubyte[]? static is
+        try
+            return files.read(path)
+        catch _: ToolException
+            return null
+        yrt
+    si
+
+    /// What the program changed. It has to have ended.
+    changes: Agent.CHANGED_FILE[] is
+        // The program can have put anything here, such as a symbolic link or a FIFO. `LINUX_FILES` rejects those.
+        let now = LINUX_FILES(directory, [], [])
+        let result = LIST[Agent.CHANGED_FILE]()
+        let found = SET[string]()
+
+        for path in _list(now) |> take(MAX_FILES * 2) do
+            let before = if _copied.contains_key(path) then _copied[path] else null fi
+
+            found.add(path)
+
+            try
+                let after = now.read(path)
+
+                if !before? \/ !_equals(before, after) then
+                    result.add(Agent.CHANGED_FILE(path, before, after))
+                fi
+            catch e: ToolException
+                let change = Agent.CHANGED_FILE(path, before, null)
+
+                change.problem = e.message
+                result.add(change)
+            yrt
+        od
+
+        for path in _copied.keys |> filter(p => !found.contains(p)) |> sort() do
+            result.add(Agent.CHANGED_FILE(path, _copied[path], null))
+        od
+
+        return result
+    si
+
+    dispose() is
+        IO.Directory.delete(directory, true)
+    si
+
+    // The paths of the files, in order.
+    _list(files: LINUX_FILES) -> string{} static => _list(files, "")
+
+    _list(files: LINUX_FILES, folder: string) -> string{} static is
+        for entry in files.list(if folder =~ "" then "." else folder fi) do
+            if !entry.is_directory then
+                yield "{folder}{entry.name}"
+            elif entry.name !~ OUTPUT then
+                yield in _list(files, "{folder}{entry.name}/")
+            fi
+        od
+    si
+
+    _equals(a: ubyte[], b: ubyte[]) -> bool static => a.count == b.count /\ 0..a.count |> all(i => a[i] == b[i])
+si

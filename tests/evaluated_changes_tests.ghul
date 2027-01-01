@@ -1,0 +1,110 @@
+use default
+use Agent.CHANGED_FILE
+
+// What the model gets for code that made these changes.
+evaluated(setup: SETUP, code: string, exit_code: int, changes: CHANGED_FILE[], compiler: Agent.COMPILER?) -> string is
+    let evaluator = SIMULATED_EVALUATOR(Agent.Evaluation.RAN(Agent.RUN_RESULT("", "", exit_code, false), null, changes))
+    let arguments = Json.object()
+
+    Json.set(arguments, "code", Json.of(code))
+
+    return Agent.EVALUATE(evaluator, false, setup.sources, compiler).run(Agent.ARGUMENTS(arguments)).result
+si
+
+changed(path: string, before: string?, after: string?) -> CHANGED_FILE =>
+    CHANGED_FILE(path, if before? then text_bytes(before) else null fi, if after? then text_bytes(after) else null fi)
+
+ONE() -> string => "first\nsecond\nthird\n"
+
+@test()
+makes_the_changes_of_evaluated_code() is
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
+
+    let text = evaluated(setup, "a", 0, [changed("src/one.ghul", ONE(), "first\n"), changed("src/new.txt", null, "new\n")], null)
+
+    assert text.contains("These changes were made in the project:\nchanged src/one.ghul\nnew file src/new.txt")
+    assert test_project.get("project/src/one.ghul") =~ "first\n"
+    assert test_project.get("project/src/new.txt") =~ "new\n"
+
+    // The model made this file, so its code can delete it.
+    assert evaluated(setup, "a", 0, [changed("src/new.txt", "new\n", null)], null).contains("deleted src/new.txt")
+    assert !IO.File.exists("{test_project.project}/src/new.txt")
+
+    setup.sources.undo()
+    assert test_project.get("project/src/one.ghul") =~ ONE()
+si
+
+@test()
+makes_all_the_changes_or_none() is
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
+    let good = changed("src/one.ghul", ONE(), "lost\n")
+    let link = changed("src/link", null, "")
+
+    link.problem = "src/link is a symbolic link"
+
+    let refuses = (bad: CHANGED_FILE, why: string) is
+        let text = evaluated(setup, "a", 0, [good, bad], null)
+
+        assert text.contains("None of the code's changes were made in the project: ") /\ text.contains(why) else text
+        assert test_project.get("project/src/one.ghul") =~ ONE()
+    si
+
+    refuses(changed("readme.md", "about\n", "x"), "outside the folders that you can write in")
+    refuses(changed("src/../readme.md", null, "x"), "..")
+    refuses(changed("src/.hidden", null, "x"), "hidden")
+    refuses(changed("src/one.ghul", ONE(), null), "you didn't make src/one.ghul")
+    refuses(changed("src/one.ghul", "what was there before\n", "x"), "was changed while the code ran")
+    refuses(CHANGED_FILE("src/a.bin", null, [0ub, 255ub, 254ub]), "src/a.bin")
+    refuses(CHANGED_FILE("src/large", null, repeat(97ub, 1_000_001) |> list()), "src/large")
+    refuses(link, "src/link is a symbolic link")
+
+    let many = 0..51 |> map(i => changed("src/{i}", null, "x")) |> list()
+
+    assert evaluated(setup, "a", 0, many, null).contains("there are 51 changed files, and the maximum is 50")
+    assert !IO.File.exists("{test_project.project}/src/0")
+si
+
+@test()
+code_that_fails_changes_nothing() is
+    let test_project = use TEST_PROJECT()
+    let text = evaluated(SETUP(test_project), "a", 134, [changed("src/one.ghul", ONE(), "lost\n")], null)
+
+    assert text.contains("The project stays as it was")
+    assert test_project.get("project/src/one.ghul") =~ ONE()
+si
+
+@test()
+says_if_the_program_got_a_file_name_as_its_input() is
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
+    let says = (code: string) => evaluated(setup, code, 0, [], null).contains("that file didn't run")
+
+    assert says("run(\"src/one.ghul\", [])") /\ says("let a = run(\"2\", [])\nrun(\"one.ghul\", []).output")
+    assert !says("run(\"1 2\", [])") /\ !says("run(\"other.ghul\", [])") /\ !says("run(\"\", [\"src/one.ghul\"])") /\ !says("\"src/one.ghul\"")
+    assert !says("run(\"src/one.ghul") /\ !says("form.run(\"src/one.ghul\", [])") /\ !says("rerun(\"src/one.ghul\", [])")
+    assert says("form.run()\nrun(\"src/one.ghul\", [])")
+si
+
+@test()
+says_if_the_project_has_its_own_run() is
+    let test_project = use TEST_PROJECT()
+    let setup = SETUP(test_project)
+    let analyzer = SIMULATED_ANALYZER()
+    let compiler = Agent.COMPILER(analyzer)
+
+    analyzer.files["a.ghul"] = "x"
+
+    let says = (declaration: string, owner: string, code: string) is
+        analyzer.response =
+            "{{\"files\":[{{\"path\":\"/p/a.ghul\",\"symbols\":[{{\"search_description\":\"{declaration}\",\"qualifier\":\"{owner}\",\"name_line\":3}}]}}]}}"
+
+        return evaluated(setup, code, 0, [], compiler).contains("The project has its own `run(")
+    si
+
+    assert says("run(text: string, args: string[])", "", "run(\"\", [])")
+    assert !says("run(text: string, args: string[])", "", "1 + 1")
+    assert !says("run(text: string)", "", "run(\"\", [])") /\ !says("run(text: string, n: int)", "", "run(\"\", [])")
+    assert !says("run(text: string, args: string[])", "Game", "run(\"\", [])")
+si

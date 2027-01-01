@@ -26,5 +26,9 @@ namespace Agent is
 
         /// Deletes a file.
         delete(path: string)
+
+        /// Throws if the path isn't one that can be written, for example because the file has unsaved changes in an editor. The file
+        /// doesn't have to exist.
+        check_can_write(path: string) is si
     si
 si
