@@ -132,7 +132,7 @@ namespace Agent is
     si
 
     class LIST_FILES(sources: TEXT_FILES): Tool is
-        MAX_ENTRIES: int static => 200
+        MAX_ENTRIES: int static => 1_000
 
         _sources
 
@@ -246,7 +246,7 @@ namespace Agent is
     si
 
     class SEARCH(sources: TEXT_FILES): Tool is
-        MAX_MATCHES: int static => 50
+        MAX_MATCHES: int static => 200
         MAX_FILES: int static => 2_000
         MAX_LINE_LENGTH: int static => 200
 
@@ -546,8 +546,8 @@ namespace Agent is
         _compiler
 
         name: string => "delete_file"
-        description: string => "Deletes a file that you made with write_file. You can't delete any other file."
-        parameters: PARAMETER[] => [PARAMETER.path("path", "The file, as you named it when you made it.")]
+        description: string => "Deletes a file of the project."
+        parameters: PARAMETER[] => [PARAMETER.path("path", "The file.")]
 
         run(arguments: ARGUMENTS) -> Future[string] is
             let path = arguments.text("path")

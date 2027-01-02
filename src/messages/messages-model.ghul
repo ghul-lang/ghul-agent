@@ -332,14 +332,14 @@ namespace Agent is
                 esac
             od
 
-            return result
+            return _not_empty(result)
         si
 
-        _without_thinking(blocks: LIST[Value]) -> Value[] static is
-            let result = blocks |> filter(b => !(MESSAGES_READER.text_of(b, "type") ?? "").contains("thinking")) |> list()
+        // A message can't be empty.
+        _not_empty(blocks: Value[]) -> Value[] static =>
+            if blocks.count > 0 then blocks else [_text("(This response ended before I wrote anything.)")] fi
 
-            // A message can't be empty.
-            return if result.count > 0 then result else [_text("(This response ended before I wrote anything.)")] fi
-        si
+        _without_thinking(blocks: LIST[Value]) -> Value[] static =>
+            _not_empty(blocks |> filter(b => !(MESSAGES_READER.text_of(b, "type") ?? "").contains("thinking")) |> list())
     si
 si

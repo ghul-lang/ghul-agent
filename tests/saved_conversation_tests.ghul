@@ -1,0 +1,184 @@
+// Tests saving a conversation and going on with it later.
+use default
+use Json.Value
+
+class TEST_LOG: Agent.ConversationLog is
+    lines: LIST[string]
+
+    init() is
+        lines = LIST[string]()
+    si
+
+    append(line: string) is lines.add(line) si
+si
+
+// What the service gets for a conversation.
+sent(conversation: Agent.CONVERSATION) -> string => written(conversation, true)
+
+read_again(lines: LIST[string]) -> Agent.CONVERSATION is
+    let result = Agent.CONVERSATION()
+
+    assert Agent.CONVERSATION_LINES.read(lines, result)
+
+    return result
+si
+
+// A conversation with everything that one can have, which is saved from the start.
+long_conversation(log: Agent.ConversationLog) -> Agent.CONVERSATION is
+    let result = Agent.CONVERSATION()
+    let usage = Agent.USAGE(1L, 0L, 0L, 1L)
+
+    result.save_to(log)
+    result.add_text("a \"prompt\"\nwith two lines, ž and {{}}")
+    result.add_response(
+        Agent.RESPONSE(
+            [
+                Agent.ResponseBlock.THINKING("secret thought"),
+                Agent.ResponseBlock.TEXT("Reading."),
+                Agent.ResponseBlock.TOOL_CALL(Agent.TOOL_CALL("t0", "read_file", Json.parse("{{\"path\":\"a\",\"first\":12}}"), true)),
+                Agent.ResponseBlock.TOOL_CALL(Agent.TOOL_CALL("t1", "run", Json.object(), true))
+            ],
+            Agent.StopReason.TOOL_CALLS, usage, null))
+    result.add_results([
+        Agent.UserBlock.TOOL_RESULT("t0", Agent.TOOL_RESULT("the file", false)),
+        Agent.UserBlock.TOOL_RESULT("t1", Agent.TOOL_RESULT("it failed", true))
+    ])
+    result.add_text("a note after the results")
+    result.add_response(Agent.RESPONSE([Agent.ResponseBlock.TEXT("Done.")], Agent.StopReason.FINISHED, usage, null))
+
+    return result
+si
+
+@test()
+a_saved_conversation_is_sent_as_the_first_one_was() is
+    let log = TEST_LOG()
+    let conversation = long_conversation(log)
+
+    assert sent(read_again(log.lines)) =~ sent(conversation)
+    assert log.lines.count == 5
+    assert !(log.lines |> any(l => l.contains('\n')))
+si
+
+@test()
+saving_an_existing_conversation_saves_all_of_it() is
+    let first = TEST_LOG()
+    let conversation = long_conversation(first)
+    let second = TEST_LOG()
+
+    conversation.save_to(second)
+    conversation.add_text("more")
+
+    assert sent(read_again(second.lines)) =~ sent(conversation)
+    assert first.lines.count == 5
+si
+
+@test()
+thinking_is_not_saved() is
+    let log = TEST_LOG()
+
+    long_conversation(log)
+
+    assert !(log.lines |> any(l => l.contains("secret")))
+si
+
+@test()
+a_response_with_only_thinking_is_not_sent_empty() is
+    let log = TEST_LOG()
+    let conversation = Agent.CONVERSATION()
+
+    conversation.save_to(log)
+    conversation.add_text("go")
+    conversation.add_response(
+        Agent.RESPONSE([Agent.ResponseBlock.THINKING("hm")], Agent.StopReason.PAUSED, Agent.USAGE(1L, 0L, 0L, 1L), null))
+
+    assert sent(read_again(log.lines)).contains("(This response ended before I wrote anything.)")
+si
+
+@test()
+a_saved_picture_is_a_line_of_text() is
+    let log = TEST_LOG()
+    let conversation = Agent.CONVERSATION()
+
+    conversation.save_to(log)
+    conversation.add_results([Agent.UserBlock.TOOL_RESULT("x", picture_result())])
+
+    let text = sent(read_again(log.lines))
+
+    assert text.contains("The picture isn't here any more")
+    assert !text.contains("base64")
+    assert sent(conversation).contains("base64")
+si
+
+@test()
+reading_stops_at_a_line_that_is_not_whole() is
+    let log = TEST_LOG()
+
+    long_conversation(log)
+
+    let last = log.lines[4]
+
+    for broken in [last.substring(0, last.length / 2), "", "[]", "{{}}", "{{\"user\":[1]}}", "{{\"response\":[{{\"call\":\"t\"}}]}}"] do
+        let result = Agent.CONVERSATION()
+
+        assert !Agent.CONVERSATION_LINES.read(log.lines |> take(4) |> cat([broken, last]), result)
+        assert result.messages.count == 3
+    od
+si
+
+@test()
+an_agent_goes_on_with_a_saved_conversation() is
+    let test_project = use TEST_PROJECT()
+    let log = TEST_LOG()
+    let before = TEST_AGENT(test_project, [ok(thinks(0).say("one").end("end_turn"))], 1000)
+    let conversation = Agent.CONVERSATION()
+
+    conversation.save_to(log)
+    before.agent.resume(conversation)
+    assert reason_of(before.run_turn("first")) =~ "finished"
+
+    let after = TEST_AGENT(test_project, [done(), done()], 1000)
+
+    after.agent.resume(read_again(log.lines))
+    assert reason_of(after.run_turn("second")) =~ "finished"
+
+    let request = Json.write(after.transport.requests[0])
+
+    assert request.contains("first") /\ request.contains("one") /\ request.contains("second")
+    assert !request.contains("signature")
+    assert request.index_of("(The agent was restarted.") < request.index_of("second")
+    assert request.contains("(The agent was restarted.")
+
+    after.run_turn("third")
+    assert !Json.write(Json.as_array(Json.get(after.transport.requests[1], "messages")!)! |> last_of()).contains("restarted")
+si
+
+last_of(values: Iterable[Value]) -> Value => (values |> LIST())[(values |> count()) - 1]
+
+// The results of a response's tool calls come after all of them, so the system can stop between the two.
+@test()
+an_interrupted_tool_call_gets_a_result() is
+    let log = TEST_LOG()
+
+    long_conversation(log)
+
+    for kept in [[], ["{{\"user\":[{{\"resu"]] do
+        let conversation = Agent.CONVERSATION()
+
+        Agent.CONVERSATION_LINES.read(log.lines |> take(2) |> cat(kept), conversation)
+        assert conversation.messages.count == 3
+
+        let results = conversation.messages[2]
+
+        if let user: Agent.Message.USER = results then
+            assert user.blocks.count == 2
+        else
+            assert false
+        fi
+
+        let again = TEST_LOG()
+
+        conversation.save_to(again)
+        assert again.lines[2].contains("might have finished or not")
+        assert sent(read_again(again.lines)) =~ sent(conversation)
+    od
+si

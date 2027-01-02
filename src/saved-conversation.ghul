@@ -1,0 +1,158 @@
+namespace Agent is
+    use default
+    use Json.Value
+
+    /// Where a conversation is saved, as lines that are only added to. Each line is a JSON object.
+    trait ConversationLog open is
+        /// Adds a line. `line` doesn't end with a newline.
+        ///
+        /// The agent goes on if the line can't be saved, so this mustn't throw. Report the problem to the user instead.
+        append(line: string)
+    si
+
+    /// The lines of a saved conversation.
+    ///
+    /// They don't have the model's thinking, because a service can reject that if the system prompt, the tools or the model changed. They don't
+    /// have pictures either: each tool result has a line of text in place of its own.
+    class CONVERSATION_LINES is
+        // The names of the two kinds of line. Each has an array of content blocks.
+        _USER: string static => "user"
+        _RESPONSE: string static => "response"
+
+        _INTERRUPTED: string static =>
+            "The agent was stopped while this was running, so it might have finished or not. Check before you do it again."
+
+        /// Adds the messages of a saved conversation to an empty one. It stops at the first line that it can't read, which is the last one if
+        /// the system stopped while that was being written. If the last response has tool calls without results, their results say that.
+        ///
+        /// Returns whether it read every line.
+        read(lines: Iterable[string], conversation: CONVERSATION) -> bool static is
+            assert conversation.messages.count == 0
+
+            let is_whole = lines |> all(line => _add(line, conversation))
+
+            if conversation.messages.count > 0 then
+                if let last: Message.ASSISTANT = conversation.messages[conversation.messages.count - 1] /\ last.response.calls.count > 0 then
+                    conversation.add_results([UserBlock.TOOL_RESULT(c.id, TOOL_RESULT(_INTERRUPTED, true)) for c in last.response.calls])
+                fi
+            fi
+
+            return is_whole
+        si
+
+        /// The line for what the user or the tools added.
+        from_user(blocks: UserBlock[]) -> string static => _line(_USER, blocks |> map(b => _from(b)))
+
+        /// The line for a response.
+        from_response(response: RESPONSE) -> string static =>
+            _line(_RESPONSE, response.blocks |> map(b => _from(b)) |> filter(v => v?) |> map(v => v!))
+
+        _line(kind: string, blocks: Iterable[Value]) -> string static is
+            let result = Json.object()
+
+            Json.set(result, kind, Json.array(blocks))
+
+            return Json.write(result)
+        si
+
+        _from(block: UserBlock) -> Value static is
+            let result = Json.object()
+
+            case block
+            when t: UserBlock.TEXT then Json.set(result, "text", Json.of(t.text))
+            when r: UserBlock.TOOL_RESULT then
+                Json.set(result, "result", Json.of(r.id))
+                Json.set(result, "text", Json.of(CONVERSATION.without_pictures(r.result).text))
+
+                if r.result.is_error then
+                    Json.set(result, "is_error", Json.of(true))
+                fi
+            esac
+
+            return result
+        si
+
+        _from(block: ResponseBlock) -> Value? static is
+            let result = Json.object()
+
+            case block
+            when t: ResponseBlock.TEXT then Json.set(result, "text", Json.of(t.text))
+            when c: ResponseBlock.TOOL_CALL then
+                Json.set(result, "call", Json.of(c.call.id))
+                Json.set(result, "tool", Json.of(c.call.tool))
+                Json.set(result, "arguments", c.call.arguments)
+            when t: ResponseBlock.THINKING then
+                return null
+            esac
+
+            return result
+        si
+
+        _add(line: string, conversation: CONVERSATION) -> bool static is
+            try
+                let value = Json.parse(line)
+
+                if !Json.as_object(value)? then
+                    return false
+                fi
+
+                if let given = Json.get(value, _USER), blocks = Json.as_array(given) then
+                    let read = blocks |> map(b => _to_user_block(b)) |> LIST()
+
+                    if read |> any(b => !b?) then
+                        return false
+                    fi
+
+                    conversation.add_results(read |> map(b => b!) |> list())
+
+                    return true
+                elif let given = Json.get(value, _RESPONSE), blocks = Json.as_array(given) then
+                    let read = blocks |> map(b => _to_response_block(b)) |> LIST()
+
+                    if read |> any(b => !b?) then
+                        return false
+                    fi
+
+                    let result = read |> map(b => b!) |> list()
+                    let reason = if result |> any(b => isa ResponseBlock.TOOL_CALL(b)) then StopReason.TOOL_CALLS else StopReason.FINISHED fi
+
+                    conversation.add_response(RESPONSE(result, reason, USAGE(0L, 0L, 0L, 0L), null))
+
+                    return true
+                fi
+
+                return false
+            catch e: Json.ParseException
+                return false
+            yrt
+        si
+
+        _text(block: Value, name: string) -> string? static =>
+            if Json.as_object(block)? then MESSAGES_READER.text_of(block, name) else null fi
+
+        _to_user_block(block: Value) -> UserBlock? static is
+            if let text = _text(block, "text") then
+                return
+                    if let id = _text(block, "result") then
+                        UserBlock.TOOL_RESULT(id, TOOL_RESULT(text, Json.get(block, "is_error")?))
+                    else
+                        UserBlock.TEXT(text)
+                    fi
+            fi
+
+            return null
+        si
+
+        _to_response_block(block: Value) -> ResponseBlock? static is
+            if let text = _text(block, "text") then
+                return ResponseBlock.TEXT(text)
+            fi
+
+            if let id = _text(block, "call"), tool = _text(block, "tool"), arguments = Json.get(block, "arguments") then
+                return ResponseBlock.TOOL_CALL(TOOL_CALL(id, tool, arguments, true))
+            fi
+
+            return null
+        si
+    si
+si

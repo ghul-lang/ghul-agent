@@ -37,6 +37,9 @@ namespace Agent is
         _display
         _conversation: CONVERSATION
 
+        // Whether the model has to be told that it goes on after a restart.
+        _is_resumed: bool
+
         // What `stop` cancels: the requests and the cancellable tools of this turn.
         _scope: Concurrency.Scope
 
@@ -70,6 +73,14 @@ namespace Agent is
             max_requests = 100
         si
 
+        /// Goes on with another conversation, such as a saved one. Call it before the first turn.
+        resume(conversation: CONVERSATION) is
+            assert !is_busy /\ _conversation.messages.count == 0
+
+            _conversation = conversation
+            _is_resumed = conversation.messages.count > 0
+        si
+
         /// Tells the model something with the next request, such as that you changed a file.
         note(text: string) is
             assert !is_busy
@@ -91,6 +102,12 @@ namespace Agent is
 
             try
                 _conversation.remove_old_pictures()
+
+                if _is_resumed then
+                    _conversation.add_text("(The agent was restarted. Files might have changed since. Read a file again before you change it.)")
+                    _is_resumed = false
+                fi
+
                 _conversation.add_text(prompt)
 
                 return await _run_requests()

@@ -27,7 +27,6 @@ makes_the_changes_of_evaluated_code() is
     assert test_project.get("project/src/one.ghul") =~ "first\n"
     assert test_project.get("project/src/new.txt") =~ "new\n"
 
-    // The model made this file, so its code can delete it.
     assert evaluated(setup, "a", 0, [changed("src/new.txt", "new\n", null)], null).contains("deleted src/new.txt")
     assert !IO.File.exists("{test_project.project}/src/new.txt")
 
@@ -54,7 +53,7 @@ makes_all_the_changes_or_none() is
     refuses(changed("readme.md", "about\n", "x"), "outside the folders that you can write in")
     refuses(changed("src/../readme.md", null, "x"), "..")
     refuses(changed("src/.hidden", null, "x"), "hidden")
-    refuses(changed("src/one.ghul", ONE(), null), "you didn't make src/one.ghul")
+    refuses(changed("src/one.ghul", "what was there before\n", null), "was changed while the code ran")
     refuses(changed("src/one.ghul", "what was there before\n", "x"), "was changed while the code ran")
     refuses(CHANGED_FILE("src/a.bin", null, [0ub, 255ub, 254ub]), "src/a.bin")
     refuses(CHANGED_FILE("src/large", null, repeat(97ub, 1_000_001) |> list()), "src/large")
