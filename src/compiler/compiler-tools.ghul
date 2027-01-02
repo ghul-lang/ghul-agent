@@ -224,7 +224,8 @@ namespace Agent is
             "asked for. {_runner.restrictions}"
         parameters: PARAMETER[] => [
             PARAMETER.optional_text("arguments", "The program's arguments, with spaces between them."),
-            PARAMETER.optional_text("input", "What the program can read from standard input.")
+            PARAMETER.optional_text("input", "What the program can read from standard input."),
+            PARAMETER.optional_integer("seconds", "How long the program can run. If you leave it out, it's {_runner.seconds}. The most is {_runner.max_seconds}.")
         ] ++ _window |> list()
 
         _window: PARAMETER[] =>
@@ -258,12 +259,13 @@ namespace Agent is
 
             let words = (arguments.optional_text("arguments") ?? "").split(' ') |> filter(w => w !~ "") |> list()
             let input = arguments.optional_text("input") ?? ""
+            let seconds = clamp(arguments.integer("seconds") ?? _runner.seconds, 1, _runner.max_seconds)
 
             if !steps? then
-                return TOOL_RESULT(_report(await _runner.run(words, input)), false)
+                return TOOL_RESULT(_report(await _runner.run(words, input, seconds)), false)
             fi
 
-            let ran = await _runner.run_in_window(words, input, steps)
+            let ran = await _runner.run_in_window(words, input, steps, seconds)
             let report = _report(ran.result)
 
             if ran.result.is_stopped then
@@ -306,10 +308,13 @@ namespace Agent is
         description: string =>
             "Compiles the project's tests, runs them, and gives the ones that failed. A test is a function marked `@test()`, in the files that "
             "the section `test` of ghul-project.json or tests/ghul-project.json names."
-        parameters: PARAMETER[] => []
+        parameters: PARAMETER[] => [
+            PARAMETER.optional_text("names", "Runs only the tests whose names match this, such as `*button*`. If you leave it out, all the tests run.")
+        ]
 
         run(arguments: ARGUMENTS) -> Future[string] is
-            let result = await _runner.test()
+            let names = (arguments.optional_text("names") ?? "").trim()
+            let result = await _runner.test(if names =~ "" then null else names fi)
             let report = "{result.standard_output}{result.standard_error}".trim()
             let output = if report =~ "" then "The tests didn't write anything." else report fi
 

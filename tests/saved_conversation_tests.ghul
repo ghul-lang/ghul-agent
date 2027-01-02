@@ -136,7 +136,7 @@ an_agent_goes_on_with_a_saved_conversation() is
     before.agent.resume(conversation)
     assert reason_of(before.run_turn("first")) =~ "finished"
 
-    let after = TEST_AGENT(test_project, [done()], 1000)
+    let after = TEST_AGENT(test_project, [done(), done()], 1000)
 
     after.agent.resume(read_again(log.lines))
     assert reason_of(after.run_turn("second")) =~ "finished"
@@ -145,4 +145,40 @@ an_agent_goes_on_with_a_saved_conversation() is
 
     assert request.contains("first") /\ request.contains("one") /\ request.contains("second")
     assert !request.contains("signature")
+    assert request.index_of("(The agent was restarted.") < request.index_of("second")
+    assert request.contains("(The agent was restarted.")
+
+    after.run_turn("third")
+    assert !Json.write(Json.as_array(Json.get(after.transport.requests[1], "messages")!)! |> last_of()).contains("restarted")
+si
+
+last_of(values: Iterable[Value]) -> Value => (values |> LIST())[(values |> count()) - 1]
+
+// The results of a response's tool calls come after all of them, so the system can stop between the two.
+@test()
+an_interrupted_tool_call_gets_a_result() is
+    let log = TEST_LOG()
+
+    long_conversation(log)
+
+    for kept in [[], ["{{\"user\":[{{\"resu"]] do
+        let conversation = Agent.CONVERSATION()
+
+        Agent.CONVERSATION_LINES.read(log.lines |> take(2) |> cat(kept), conversation)
+        assert conversation.messages.count == 3
+
+        let results = conversation.messages[2]
+
+        if let user: Agent.Message.USER = results then
+            assert user.blocks.count == 2
+        else
+            assert false
+        fi
+
+        let again = TEST_LOG()
+
+        conversation.save_to(again)
+        assert again.lines[2].contains("might have finished or not")
+        assert sent(read_again(again.lines)) =~ sent(conversation)
+    od
 si

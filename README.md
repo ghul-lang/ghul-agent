@@ -109,7 +109,7 @@ ghul-agent --write src --thinking-tokens 800 --reference ghul/GHUL.md --guide gh
 The model can:
 
 - list directories, find files by name, read files, and search for text in all files or only in those with a certain name
-- edit a file, create a file, replace a file that it has read, and delete a file that it created
+- edit a file, create a file, replace a file that it has read, and delete a file
 - compile the project, and run its program
 - run a few lines of ghūl that use the project's functions, and get the value of the last one
 - run the project's tests, and get the ones that failed
@@ -125,10 +125,10 @@ instead of your program. Each call starts afresh, so the model can't use a varia
 The code can run your program with `run(input, arguments)`, which returns the program's output and exit status. So the model
 can try many inputs in one call. You can't call this `run` from your program.
 
-The code can also change your files, for example to replace a name in all of them. It works on a copy of your project. If it
-ends without an error, the agent checks its changes and makes them in your project. You see them as you see the model's other
-changes, and you can undo them with `/undo`. If the agent can't make one of the changes, it doesn't make any of them. The code can't
-delete a file unless the model made that file. If your project has more than 2,000 files or 16 MB, the code can only read it.
+The code can also change, delete and rename your files, for example to replace a name in all of them. It works on a copy of your
+project. If it ends without an error, the agent checks its changes and makes them in your project. You see them as you see the
+model's other changes, and you can undo them with `/undo`. If the agent can't make one of the changes, it doesn't make any of them.
+If your project has more than 2,000 files or 16 MB, the code can only read it.
 
 If the value is a picture, such as a `Raster.IMAGE` from [ghul-raster](https://github.com/ghul-lang/ghul-raster), the model
 gets the picture. Any type that implements `Ghul.Renderable` and has a PNG image works in the same way. The model only gets
@@ -152,9 +152,10 @@ runs in the sandbox, without a connection to your display.
 ### running the tests
 
 If the project has tests, the model can run them with the tool `test`, as you do with `ghul test`. The project has tests if its
-`ghul-project.json`, or the one in its directory `tests`, has a section `test`. The model gets a line for each test that failed.
+`ghul-project.json`, or the `ghul-project.json` in its `tests` directory, has a section `test`. The model gets a line for each test that failed.
+It can also run only the tests with certain names.
 
-The tests run in the same sandbox as the program, with a timeout of 60 seconds. Run `ghul test` once yourself before you start the
+The tests run in the same sandbox as the program, with a timeout of 5 minutes. Run `ghul test` once yourself before you start the
 agent, because it fetches the library [ghul-testing](https://github.com/ghul-lang/ghul-testing). The agent checks for tests when
 it starts. If you add the first test later, start the agent again.
 
@@ -171,9 +172,9 @@ any other program or use the internet.
 It can read the project's directory, and the directories that you name with `--write` and `--read`. It can't read hidden files,
 such as `.env` or anything in `.git`.
 
-It can write only in the directories that you name with `--write`. If you don't name one, it can't change anything. The
-agent rejects a path that leaves those directories, whether through `..` or a symbolic link. You can't use `--write` with your
-whole home directory.
+It can write only in the directories that you name with `--write`. If you don't name one, it can't change anything. In those
+directories, it can change and delete any file that isn't hidden, so use Git or make a copy first. The agent rejects a path that
+leaves those directories, whether through `..` or a symbolic link. You can't use `--write` with your whole home directory.
 
 The model decides what your project's program does, so the agent runs the program in a sandbox. The code that the model evaluates
 runs in one too. The sandbox uses Landlock and seccomp:
@@ -183,7 +184,8 @@ runs in one too. The sandbox uses Landlock and seccomp:
 - It can only write files in temporary directories, which are deleted when the agent exits. Evaluated code works on a copy of your
   project, and that copy is in one of them.
 - It can't read your environment variables, or send signals to processes outside the sandbox.
-- It has a memory limit of 256 MB, and a timeout of 10 seconds, or 60 seconds for the tests.
+- It has a memory limit of 256 MB, and a timeout of 10 seconds. The model can choose up to 5 minutes for your program, and the
+  tests have a timeout of 5 minutes.
 
 The compiler runs in a sandbox too: it can write only in the project's `out` directory and in temporary directories. It can't
 use the network, so build the project once with `ghul build` before you start the agent. That fetches the libraries that
@@ -242,6 +244,19 @@ A model gets pictures only if you set `accepts_images` on `Agent.MESSAGES_MODEL`
 
 `Agent.MESSAGES_MODEL` has more settings for the newest Claude models: `has_adaptive_thinking`, `summarizes_thinking`, `effort` and `caches_prompt`. Set them before
 the first turn, and don't change them during a conversation, because the service then can't use its prompt cache.
+
+To continue a conversation after your program restarts, implement `Agent.ConversationLog`, which saves one line at a time. Read the
+saved lines into a new `Agent.CONVERSATION`, and give it to the agent before the first turn:
+
+```ghul
+let conversation = Agent.CONVERSATION()
+
+Agent.CONVERSATION_LINES.read(saved_lines, conversation)
+conversation.save_to(new_log)
+agent.resume(conversation)
+```
+
+`save_to` writes the whole conversation again, so give it an empty log. The saved lines don't have pictures or the model's thinking.
 
 If the model can be Gemma, use `Agent.GEMMA_MODEL(model)`. It wraps another model, and detects Gemma's malformed tool calls.
 

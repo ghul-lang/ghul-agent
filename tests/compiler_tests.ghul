@@ -235,16 +235,22 @@ class SIMULATED_RUNNER(report: string?, result: Agent.RUN_RESULT): Agent.Runner 
     _report
     _result
     arguments: string[]
+    given_seconds: int
+    names: string?
 
     restrictions: string => "No network."
     build() -> Future[string?] => Future.from_result[string?](_report)
 
-    run(arguments: string[], input: string) -> Future[Agent.RUN_RESULT] is
+    run(arguments: string[], input: string, seconds: int) -> Future[Agent.RUN_RESULT] is
         self.arguments = arguments
+        given_seconds = seconds
         return Future.from_result(_result)
     si
 
-    test() -> Future[Agent.RUN_RESULT] => Future.from_result(_result)
+    test(names: string?) -> Future[Agent.RUN_RESULT] is
+        self.names = names
+        return Future.from_result(_result)
+    si
 si
 
 @test()
@@ -255,6 +261,37 @@ shows_which_tests_failed() is
     assert report("2 passed, 0 failed\n", 0, false) =~ "2 passed, 0 failed"
     assert report("a failed\n1 passed, 1 failed\n", 1, false) =~ "a failed\n1 passed, 1 failed\nTheir exit status is 1."
     assert report("", -1, true) =~ "The tests didn't write anything.\nThe tests were terminated, because they took too long."
+si
+
+@test()
+runs_the_tests_with_the_names() is
+    let names = (arguments: string) is
+        let runner = SIMULATED_RUNNER(null, Agent.RUN_RESULT("", "", 0, false))
+
+        Agent.TEST_PROJECT(runner).run(Agent.ARGUMENTS(Json.parse(arguments))).result
+
+        return runner.names ?? "all"
+    si
+
+    assert names("{{}}") =~ "all"
+    assert names("{{\"names\":\" \"}}") =~ "all"
+    assert names("{{\"names\":\"*button*\"}}") =~ "*button*"
+si
+
+@test()
+runs_a_program_for_the_seconds_that_the_model_chooses() is
+    let seconds = (arguments: string) is
+        let runner = SIMULATED_RUNNER(null, Agent.RUN_RESULT("", "", 0, false))
+
+        Agent.RUN_PROGRAM(runner).run(Agent.ARGUMENTS(Json.parse(arguments))).result
+
+        return runner.given_seconds
+    si
+
+    assert seconds("{{}}") == 10
+    assert seconds("{{\"seconds\":60}}") == 60
+    assert seconds("{{\"seconds\":100000}}") == 300
+    assert seconds("{{\"seconds\":0}}") == 1
 si
 
 @test()
@@ -282,9 +319,9 @@ class WINDOW_RUNNER(report: string?, pictures: (ubyte[]?)[]): Agent.Runner is
     restrictions: string => "No network."
     has_windows: bool => true
     build() -> Future[string?] => Future.from_result[string?](null)
-    run(arguments: string[], input: string) -> Future[Agent.RUN_RESULT] => Future.from_result(Agent.RUN_RESULT("no window", "", 0, false))
+    run(arguments: string[], input: string, seconds: int) -> Future[Agent.RUN_RESULT] => Future.from_result(Agent.RUN_RESULT("no window", "", 0, false))
 
-    run_in_window(arguments: string[], input: string, steps: Agent.WINDOW_STEPS) -> Future[Agent.WINDOW_RUN] is
+    run_in_window(arguments: string[], input: string, steps: Agent.WINDOW_STEPS, seconds: int) -> Future[Agent.WINDOW_RUN] is
         self.steps = steps
         return Future.from_result(Agent.WINDOW_RUN(Agent.RUN_RESULT("", "", 0, false), _report, _pictures))
     si

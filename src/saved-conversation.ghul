@@ -19,20 +19,25 @@ namespace Agent is
         _USER: string static => "user"
         _RESPONSE: string static => "response"
 
+        _INTERRUPTED: string static =>
+            "The agent was stopped while this was running, so it might have finished or not. Check before you do it again."
+
         /// Adds the messages of a saved conversation to an empty one. It stops at the first line that it can't read, which is the last one if
-        /// the system stopped while that was being written.
+        /// the system stopped while that was being written. If the last response has tool calls without results, their results say that.
         ///
         /// Returns whether it read every line.
         read(lines: Iterable[string], conversation: CONVERSATION) -> bool static is
             assert conversation.messages.count == 0
 
-            for line in lines do
-                if !_add(line, conversation) then
-                    return false
-                fi
-            od
+            let is_whole = lines |> all(line => _add(line, conversation))
 
-            return true
+            if conversation.messages.count > 0 then
+                if let last: Message.ASSISTANT = conversation.messages[conversation.messages.count - 1] /\ last.response.calls.count > 0 then
+                    conversation.add_results([UserBlock.TOOL_RESULT(c.id, TOOL_RESULT(_INTERRUPTED, true)) for c in last.response.calls])
+                fi
+            fi
+
+            return is_whole
         si
 
         /// The line for what the user or the tools added.

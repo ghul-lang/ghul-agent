@@ -267,11 +267,11 @@ END
     has request-2 'These changes were made in the project:\nchanged src/a.txt\nnew file src/new.txt'
     has request-2 "So the program got the text src/main.ghul, and that file didn't run."
     has request-2 "The project stays as it was, because the code didn't end as it should."
-    has request-2 "you didn't make src/a.txt, so you can't delete or rename it"
+    has request-2 'These changes were made in the project:\ndeleted src/a.txt'
     has request-2 "None of the code's changes were made in the project: "
     has request-2 "readme.txt is outside the folders that you can write in"
     has out "    1 + ONE"
-    [ "$(cat "$directory/project/src/a.txt")" = ONE ] || fail "the changed file is wrong"
+    [ ! -e "$directory/project/src/a.txt" ] || fail "the deleted file is still there"
     [ "$(cat "$directory/project/src/new.txt")" = made ] || fail "the new file is wrong"
     [ ! -e "$directory/project/readme.txt" ] || fail "it wrote in a folder that it can't write in"
     wait "$service_id"

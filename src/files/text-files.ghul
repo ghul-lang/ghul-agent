@@ -22,16 +22,12 @@ namespace Agent is
         _turns: LIST[LIST[_UNDO_RECORD]]
         _records: LIST[_UNDO_RECORD]
 
-        // The files that `create` made, as they were named.
-        _created: SET[string]
-
         // What the model last knew to be in a file, for the files that it has read completely, as they were named.
         _known: MAP[string, string]
 
         init(..) is
             _turns = LIST[LIST[_UNDO_RECORD]]()
             _records = LIST[_UNDO_RECORD]()
-            _created = SET[string]()
             _known = MAP[string, string]()
         si
 
@@ -135,24 +131,18 @@ namespace Agent is
             let after = _encode(text, [])
 
             _files.create(path, after)
-            _created.add(path)
             _known[path] = text
             _records.add(_UNDO_RECORD(path, null, after))
             _display.show_change(FILE_CHANGE(path, null, text))
         si
 
-        /// Deletes a file that was made with `create`.
+        /// Deletes a file.
         ///
-        /// Throws a `ToolException` if it wasn't, or if it can't be deleted.
+        /// Throws a `ToolException` if it can't be deleted.
         delete(path: string) is
-            if !_created.contains(path) then
-                throw ToolException("you didn't make {path}, so you can't delete it")
-            fi
-
             let before = _files.read(path)
 
             _files.delete(path)
-            _created.remove(path)
             _records.add(_UNDO_RECORD(path, before, null))
             _display.show_change(FILE_CHANGE(path, _decode(before), null))
         si
@@ -187,8 +177,6 @@ namespace Agent is
 
             if let after = change.after then
                 _text_of(path, after)
-            elif !_created.contains(path) then
-                throw ToolException("you didn't make {path}, so you can't delete or rename it")
             fi
 
             _files.check_can_write(path)
@@ -233,7 +221,6 @@ namespace Agent is
 
                     if !now? then
                         _files.create(record.path, record.before!)
-                        _created.add(record.path)
                         _display.show_change(FILE_CHANGE(record.path, null, _decode(record.before!)))
 
                         if restored.add(record.path) then
@@ -254,7 +241,6 @@ namespace Agent is
                         _display.show_change(FILE_CHANGE(record.path, text, _decode(before)))
                     else
                         _files.delete(record.path)
-                        _created.remove(record.path)
                         _display.show_change(FILE_CHANGE(record.path, text, null))
                     fi
 

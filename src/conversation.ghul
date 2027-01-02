@@ -72,7 +72,14 @@ namespace Agent is
             if result.pictures.count == 0 then
                 result
             else
-                TOOL_RESULT("{result.text}\n({if result.pictures.count > 1 then "The pictures aren't here any more. To see them, make them again." else "The picture isn't here any more. To see it, make it again." fi})", result.is_error)
+                let note =
+                    if result.pictures.count > 1 then
+                        "The pictures aren't here any more. To see them, make them again."
+                    else
+                        "The picture isn't here any more. To see it, make it again."
+                    fi
+                in
+                TOOL_RESULT("{result.text}\n({note})", result.is_error)
             fi
 
         /// Replaces the oldest pictures with a line of text, if there are more than `MAX_PICTURES`. Call it only between turns, because
