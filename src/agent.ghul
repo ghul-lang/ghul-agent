@@ -70,6 +70,13 @@ namespace Agent is
             max_requests = 100
         si
 
+        /// Goes on with another conversation, such as a saved one. Call it before the first turn.
+        resume(conversation: CONVERSATION) is
+            assert !is_busy /\ _conversation.messages.count == 0
+
+            _conversation = conversation
+        si
+
         /// Tells the model something with the next request, such as that you changed a file.
         note(text: string) is
             assert !is_busy

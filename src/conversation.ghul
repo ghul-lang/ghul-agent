@@ -30,6 +30,9 @@ namespace Agent is
 
         _messages: LIST[Message]
 
+        // Where it is saved, or null.
+        _log: ConversationLog?
+
         /// The messages, in order.
         messages: Message[] => _messages
 
@@ -41,10 +44,36 @@ namespace Agent is
         add_text(text: string) => _add_from_user([UserBlock.TEXT(text)])
 
         /// Adds the model's response.
-        add_response(response: RESPONSE) => _messages.add(Message.ASSISTANT(response))
+        add_response(response: RESPONSE) is
+            _messages.add(Message.ASSISTANT(response))
+            _log?.append(CONVERSATION_LINES.from_response(response))
+        si
 
         /// Adds tool results. All the results for one response have to come together.
         add_results(results: UserBlock[]) => _add_from_user(results)
+
+        /// Saves the messages so far, and then each one as it is added. `CONVERSATION_LINES.read` reads them again.
+        ///
+        /// - log: an empty one
+        save_to(log: ConversationLog) is
+            _log = log
+
+            for message in _messages do
+                log.append(
+                    case message
+                    when u: Message.USER then CONVERSATION_LINES.from_user(u.blocks)
+                    when a: Message.ASSISTANT then CONVERSATION_LINES.from_response(a.response)
+                    esac)
+            od
+        si
+
+        /// A tool result with a line of text in place of its pictures.
+        without_pictures(result: TOOL_RESULT) -> TOOL_RESULT static =>
+            if result.pictures.count == 0 then
+                result
+            else
+                TOOL_RESULT("{result.text}\n({if result.pictures.count > 1 then "The pictures aren't here any more. To see them, make them again." else "The picture isn't here any more. To see it, make it again." fi})", result.is_error)
+            fi
 
         /// Replaces the oldest pictures with a line of text, if there are more than `MAX_PICTURES`. Call it only between turns, because
         /// the next request can't use the prompt cache from the first of them on. The responses so far are then sent back without their thinking.
@@ -66,10 +95,7 @@ namespace Agent is
                     for i in 0..user.blocks.count do
                         if let block: UserBlock.TOOL_RESULT = user.blocks[i] /\ block.result.pictures.count > 0 /\ left > 0 then
                             left = left - block.result.pictures.count
-                            user.blocks[i] =
-                                UserBlock.TOOL_RESULT(
-                                    block.id,
-                                    TOOL_RESULT("{block.result.text}\n({if block.result.pictures.count > 1 then "The pictures aren't here any more. To see them, make them again." else "The picture isn't here any more. To see it, make it again." fi})", block.result.is_error))
+                            user.blocks[i] = UserBlock.TOOL_RESULT(block.id, without_pictures(block.result))
                         fi
                     od
                 fi
@@ -86,6 +112,8 @@ namespace Agent is
 
         // If a request failed, the last message is still the user's. User and assistant messages have to alternate, so this adds to it.
         _add_from_user(blocks: UserBlock[]) is
+            _log?.append(CONVERSATION_LINES.from_user(blocks))
+
             if _messages.count > 0 then
                 if let last: Message.USER = _messages[_messages.count - 1] then
                     last.blocks.add_range(blocks)
