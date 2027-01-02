@@ -71,7 +71,7 @@ class SIMULATED_ANALYZER: Agent.Analyzer is
         let problems =
             0..lines.count
                 |> filter(i => lines[i].contains("wrong"))
-                |> map(i => "{{\"path\":\"{path}\",\"start_line\":{i + 1},\"start_column\":1,\"end_line\":{i + 1},\"end_column\":2,\"severity\":1,\"message\":\"found 'val'\"}}")
+                |> map(i => "{{\"path\":\"{path}\",\"start_line\":{i + 1},\"start_column\":1,\"end_line\":{i + 1},\"end_column\":2,\"severity\":1,\"message\":\"found '&&'\"}}")
                 |> join(",")
 
         return "{{\"kind\":\"diagnostics\",\"checked_paths\":[\"{path}\"],\"diagnostics\":[{problems}],\"compile_needed\":{if _waiting.count > 0 then "true" else "false" fi}}}"
@@ -88,7 +88,7 @@ only_sends_what_changed() is
     analyzer.files["a.ghul"] = "one\nwrong"
     analyzer.files["b.ghul"] = "two"
 
-    assert check(compiler).contains("1 error:\na.ghul:2: error: found 'val'\n    wrong\nHint:")
+    assert check(compiler).contains("1 error:\na.ghul:2: error: found '&&'\n    wrong\nHint:")
     assert analyzer.commands =~ "edit compile"
 
     check(compiler)
@@ -226,7 +226,7 @@ si
 a_hint_fits_the_message_and_the_line() is
     let problem = (message: string, line: string) => [DIAGNOSTIC(SOURCE_LOCATION("a.ghul", 1, line), true, message)]
 
-    assert Agent.Hints.find(problem("operator 'string' '+' 'string' not found", "a + b")).count == 1
+    assert Agent.Hints.find(problem("operator 'int' '+=' 'int' not found", "a += b")).count == 1
     assert Agent.Hints.find(problem("expected an expression but found end of input", "a++"))[0].contains("a = a + 1")
     assert Agent.Hints.find(problem("expected an expression but found end of input", "a =")).count == 0
 si
